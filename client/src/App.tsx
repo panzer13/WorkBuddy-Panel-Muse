@@ -1,6 +1,22 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Component, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
+import {
+  Activity,
+  ChartColumn,
+  ChartPie,
+  Cpu,
+  Gauge,
+  ListChecks,
+  Network,
+  Moon,
+  Radar,
+  ScrollText,
+  ShieldCheck,
+  TrendingUp,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 import { api } from "./api";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -8,7 +24,6 @@ type Any = any;
 
 const LS_BASE = "wb_panel_base";
 const LS_KEY = "wb_panel_key";
-const LS_THEME_COLOR = "wb_theme_color";
 const LS_THEME_MODE = "wb_theme_mode";
 const LS_LANG = "wb_lang";
 
@@ -17,195 +32,76 @@ type Lang = "zh" | "en";
 let LANG: Lang = "zh";
 const t = (zh: string, en: string): string => (LANG === "zh" ? zh : en);
 
-/* ── 主题色 ────────────────────────────────────────────── */
+/* ── 明暗模式（无主题色，强调色固定系统蓝） ─────────────── */
 type ThemeMode = "auto" | "light" | "dark";
-const DEFAULT_COLOR = "#0a84ff";
-const PRESET_COLORS: { nameZh: string; nameEn: string; hex: string }[] = [
-  { nameZh: "海蓝", nameEn: "Blue", hex: "#0a84ff" },
-  { nameZh: "靛蓝", nameEn: "Indigo", hex: "#5e5ce6" },
-  { nameZh: "紫罗兰", nameEn: "Violet", hex: "#bf5af2" },
-  { nameZh: "樱粉", nameEn: "Pink", hex: "#ff6482" },
-  { nameZh: "玫红", nameEn: "Rose", hex: "#e8325f" },
-  { nameZh: "橙", nameEn: "Orange", hex: "#ff7a1a" },
-  { nameZh: "蜂蜜", nameEn: "Amber", hex: "#e6a817" },
-  { nameZh: "翡翠", nameEn: "Emerald", hex: "#0fa968" },
-  { nameZh: "青", nameEn: "Teal", hex: "#00a8c5" },
-  { nameZh: "石墨", nameEn: "Graphite", hex: "#5b6b7f" },
-];
 
-function parseHex(input: string): string | null {
-  const s = input.trim().replace(/^#/, "");
-  if (/^[0-9a-fA-F]{3}$/.test(s)) {
-    return `#${s.split("").map((c) => c + c).join("")}`.toLowerCase();
-  }
-  if (/^[0-9a-fA-F]{6}$/.test(s)) return `#${s}`.toLowerCase();
-  return null;
-}
-function hexToRgb(hex: string): [number, number, number] {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-function rgbToHex(r: number, g: number, b: number): string {
-  const c = (v: number) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0");
-  return `#${c(r)}${c(g)}${c(b)}`;
-}
-function mix(hex: string, target: string, amt: number): string {
-  const [r1, g1, b1] = hexToRgb(hex);
-  const [r2, g2, b2] = hexToRgb(target);
-  return rgbToHex(r1 + (r2 - r1) * amt, g1 + (g2 - g1) * amt, b1 + (b2 - b1) * amt);
-}
-function rgba(hex: string, a: number): string {
-  const [r, g, b] = hexToRgb(hex);
-  return `rgba(${r}, ${g}, ${b}, ${a})`;
-}
-function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  if (max === min) return [0, 0, l];
-  const d = max - min;
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h = 0;
-  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
-  else if (max === g) h = ((b - r) / d + 2) * 60;
-  else h = ((r - g) / d + 4) * 60;
-  return [h, s, l];
-}
-function hslToHex(h: number, s: number, l: number): string {
-  h = ((h % 360) + 360) % 360;
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = l - c / 2;
-  const [r, g, b] =
-    h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x]
-    : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
-  return rgbToHex((r + m) * 255, (g + m) * 255, (b + m) * 255);
-}
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-
-/* 把用户选的颜色校准成可读的强调色：浅色压暗、深色提亮，
-   灰调色（石墨等）不强行加饱和。 */
-function adjustAccent(hex: string, dark: boolean): string {
-  const [r, g, b] = hexToRgb(hex);
-  const [h, s, l] = rgbToHsl(r, g, b);
-  if (dark) {
-    const s2 = s < 0.25 ? s : clamp(s, 0.45, 0.92);
-    return hslToHex(h, s2, clamp(l, 0.6, 0.72));
-  }
-  const s2 = s < 0.25 ? s : clamp(s, 0.45, 0.95);
-  return hslToHex(h, s2, clamp(l, 0.34, 0.52));
-}
-function shiftHue(hex: string, deg: number): string {
-  const [r, g, b] = hexToRgb(hex);
-  const [h, s, l] = rgbToHsl(r, g, b);
-  return hslToHex(h + deg, s, l);
-}
-function luminance(hex: string): number {
-  const [r, g, b] = hexToRgb(hex).map((v) => {
-    const c = v / 255;
-    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  }) as [number, number, number];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-function onColorFor(hex: string): string {
-  const lum = luminance(hex);
-  const contrastWhite = 1.05 / (lum + 0.05);
-  const contrastDark = (lum + 0.05) / 0.06;
-  return contrastWhite >= contrastDark ? "#ffffff" : "#10131a";
-}
-
-/* 由主题色 + 明暗派生全站变量。 */
-function buildTheme(color: string, dark: boolean): { vars: CSSProperties; accent: string; bg: string } {
-  const accent = adjustAccent(color, dark);
-  const accent2 = shiftHue(accent, 48);
-  const accent3 = shiftHue(accent, -42);
+/* iOS 系统扁平风：骨架黑白灰（浅 #F2F2F7+白卡 / 深纯黑+#1C1C1E），
+   强调色固定 iOS 系统蓝，只作链接/主按钮/波浪点缀。 */
+function buildTheme(dark: boolean): { vars: CSSProperties; accent: string; bg: string } {
+  const accent = dark ? "#0a84ff" : "#007aff";
   const vars: Record<string, string> = dark
     ? {
-        "--bg": mix(color, "#000000", 0.84),
-        "--surface": "rgba(255, 255, 255, 0.08)",
-        "--text": mix(accent, "#ffffff", 0.9),
-        "--dim": rgba(mix(accent, "#ffffff", 0.9), 0.62),
-        "--border": "rgba(255, 255, 255, 0.16)",
+        "--bg": "#000000",
+        "--surface": "#1c1c1e",
+        "--fill": "rgba(120, 120, 128, 0.24)",
+        "--fill-strong": "rgba(120, 120, 128, 0.36)",
+        "--selected": "rgba(120, 120, 128, 0.32)",
+        "--thumb": "#636366",
+        "--text": "#ffffff",
+        "--dim": "rgba(235, 235, 245, 0.6)",
+        "--border": "rgba(84, 84, 88, 0.4)",
+        "--divider": "rgba(84, 84, 88, 0.4)",
         "--accent": accent,
-        "--accent-light": mix(accent, "#ffffff", 0.2),
-        "--accent-dark": mix(accent, "#000000", 0.14),
-        "--accent-soft": rgba(accent, 0.22),
-        "--accent-soft-strong": rgba(accent, 0.34),
-        "--accent2-soft": rgba(accent2, 0.26),
-        "--on-accent": onColorFor(accent),
-        "--glass": rgba(mix(color, "#000000", 0.7), 0.58),
-        "--glass-strong": rgba(mix(color, "#000000", 0.6), 0.82),
-        "--glass-soft": "rgba(255, 255, 255, 0.07)",
-        "--glass-line": "rgba(255, 255, 255, 0.2)",
-        "--shadow": "0 18px 44px -18px rgba(0,0,0,.72), inset 0 1px 0 rgba(255,255,255,.24), inset 0 -1px 0 rgba(255,255,255,.05)",
-        "--shadow-accent": `0 12px 26px -12px ${rgba(accent, 0.55)}`,
-        "--track": "rgba(255, 255, 255, 0.12)",
-        "--divider": "rgba(255, 255, 255, 0.12)",
-        "--overlay": "rgba(0, 0, 0, 0.55)",
-        "--scene-1": rgba(accent, 0.42),
-        "--scene-2": rgba(accent2, 0.34),
-        "--scene-3": rgba(accent3, 0.26),
-        "--scene-a": mix(color, "#000000", 0.88),
-        "--scene-b": mix(color, "#000000", 0.79),
-        "--scene-c": mix(shiftHue(color, 48), "#000000", 0.82),
+        "--accent-soft": "rgba(10, 132, 255, 0.18)",
+        "--on-accent": "#ffffff",
+        "--track": "rgba(120, 120, 128, 0.32)",
+        "--overlay": "rgba(0, 0, 0, 0.32)",
         "--ok": "#30d158",
         "--warn": "#ff9f0a",
-        "--bad": "#ff6961",
+        "--bad": "#ff453a",
         colorScheme: "dark",
       }
     : {
-        "--bg": mix(color, "#ffffff", 0.8),
-        "--surface": "rgba(255, 255, 255, 0.55)",
-        "--text": mix(color, "#000000", 0.84),
-        "--dim": rgba(mix(color, "#000000", 0.84), 0.58),
-        "--border": "rgba(255, 255, 255, 0.65)",
+        "--bg": "#f2f2f7",
+        "--surface": "#ffffff",
+        "--fill": "rgba(120, 120, 128, 0.12)",
+        "--fill-strong": "rgba(120, 120, 128, 0.2)",
+        "--selected": "rgba(120, 120, 128, 0.16)",
+        "--thumb": "#ffffff",
+        "--text": "#000000",
+        "--dim": "rgba(60, 60, 67, 0.6)",
+        "--border": "rgba(60, 60, 67, 0.12)",
+        "--divider": "rgba(60, 60, 67, 0.12)",
         "--accent": accent,
-        "--accent-light": mix(accent, "#ffffff", 0.24),
-        "--accent-dark": mix(accent, "#000000", 0.16),
-        "--accent-soft": rgba(accent, 0.15),
-        "--accent-soft-strong": rgba(accent, 0.26),
-        "--accent2-soft": rgba(accent2, 0.18),
-        "--on-accent": onColorFor(accent),
-        "--glass": rgba(mix(color, "#ffffff", 0.92), 0.5),
-        "--glass-strong": rgba(mix(color, "#ffffff", 0.94), 0.74),
-        "--glass-soft": rgba(mix(color, "#ffffff", 0.86), 0.36),
-        "--glass-line": "rgba(255, 255, 255, 0.75)",
-        "--shadow": `0 18px 44px -18px ${rgba(accent, 0.38)}, inset 0 1px 0 rgba(255,255,255,.9), inset 0 -1px 0 rgba(255,255,255,.35)`,
-        "--shadow-accent": `0 12px 26px -10px ${rgba(accent, 0.6)}`,
-        "--track": rgba(mix(color, "#000000", 0.84), 0.09),
-        "--divider": rgba(mix(color, "#000000", 0.84), 0.1),
-        "--overlay": "rgba(10, 20, 40, 0.25)",
-        "--scene-1": rgba(accent, 0.55),
-        "--scene-2": rgba(accent2, 0.45),
-        "--scene-3": rgba(accent3, 0.38),
-        "--scene-a": mix(color, "#ffffff", 0.7),
-        "--scene-b": mix(color, "#ffffff", 0.85),
-        "--scene-c": mix(shiftHue(color, 48), "#ffffff", 0.85),
-        "--ok": "#1da851",
-        "--warn": "#e07f00",
-        "--bad": "#e0342b",
+        "--accent-soft": "rgba(0, 122, 255, 0.12)",
+        "--on-accent": "#ffffff",
+        "--track": "rgba(120, 120, 128, 0.16)",
+        "--overlay": "rgba(0, 0, 0, 0.16)",
+        "--ok": "#34c759",
+        "--warn": "#ff9500",
+        "--bad": "#ff3b30",
         colorScheme: "light",
       };
   return { vars: vars as CSSProperties, accent, bg: vars["--bg"]! };
 }
 
-const SECTIONS: { id: string; labelZh: string; labelEn: string; groupZh: string; groupEn: string; icon: string }[] = [
-  { id: "accounts", labelZh: "账号池", labelEn: "Accounts", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: "M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-5.5 6c.7-2.8 2.9-4.2 5.5-4.2s4.8 1.4 5.5 4.2" },
-  { id: "usage", labelZh: "用量", labelEn: "Usage", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: "M2.5 13.5h11M5 13.5V8M8 13.5V3.5M11 13.5V10" },
-  { id: "packages", labelZh: "积分构成", labelEn: "Credit Packs", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: "M8 2.5 13.5 5.3v5.4L8 13.5 2.5 10.7V5.3L8 2.5Zm0 0v11M2.5 5.3 8 8l5.5-2.7" },
-  { id: "balhist", labelZh: "余额趋势", labelEn: "Balance Trend", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: "M2.5 11.5 6 8l3 2.2 4.5-5.7M2.5 13.8h11" },
-  { id: "tasks", labelZh: "任务中心", labelEn: "Tasks", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: "M3 3h10v10H3zM5.8 8.2 7.4 9.8 10.4 6.4" },
-  { id: "models", labelZh: "模型与档位", labelEn: "Models & Tiers", groupZh: "模型与路由", groupEn: "Models & Routing", icon: "M2.5 2.5h4.5V7H2.5zM9 2.5h4.5V7H9zM2.5 9H7v4.5H2.5zM11.2 9v4.5M9 11.2h4.5" },
-  { id: "modelRules", labelZh: "模型规则", labelEn: "Model Rules", groupZh: "模型与路由", groupEn: "Models & Routing", icon: "M8 1.9 13 4v4.3c0 3-2 5.6-5 6.4-3-.8-5-3.4-5-6.4V4L8 1.9Zm-2.3 6.2 1.7 1.7 3.3-3.6" },
-  { id: "modelLimits", labelZh: "限流映射", labelEn: "Rate Limits", groupZh: "模型与路由", groupEn: "Models & Routing", icon: "M2.5 5.5h11M2.5 10.5h11M5.5 3.6a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8Zm5 5a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8Z" },
-  { id: "quotascan", labelZh: "额度扫描", labelEn: "Quota Scan", groupZh: "模型与路由", groupEn: "Models & Routing", icon: "M8 13.6A5.6 5.6 0 1 1 13.6 8 5.6 5.6 0 0 1 8 13.6ZM8 4.8V8l2.4 1.6" },
-  { id: "proxies", labelZh: "代理池", labelEn: "Proxies", groupZh: "模型与路由", groupEn: "Models & Routing", icon: "M9 2.5h6v4H9zM2.5 10h4v4h-4zM9.5 10h4v4h-4zM12 6.5V8M4.5 10V8h7v2" },
-  { id: "logs", labelZh: "运行日志", labelEn: "Logs", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: "M2.5 2.5h11v11h-11zM5 5.5h6M5 8h6M5 10.5h3.5" },
-  { id: "service", labelZh: "服务状态", labelEn: "Service", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: "M8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4ZM8 1.6v1.9M8 12.5v1.9M1.6 8h1.9M12.5 8h1.9M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3" },
+/* 侧边栏扁平图标：Lucide 线条图标 + iOS 式彩色圆角底砖 */
+const SECTIONS: { id: string; labelZh: string; labelEn: string; groupZh: string; groupEn: string; icon: LucideIcon; color: string }[] = [
+  { id: "accounts", labelZh: "账号池", labelEn: "Accounts", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: Users, color: "#007aff" },
+  { id: "usage", labelZh: "用量", labelEn: "Usage", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: ChartColumn, color: "#5856d6" },
+  { id: "packages", labelZh: "积分构成", labelEn: "Credit Packs", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: ChartPie, color: "#ff9500" },
+  { id: "balhist", labelZh: "余额趋势", labelEn: "Balance Trend", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: TrendingUp, color: "#34c759" },
+  { id: "tasks", labelZh: "任务中心", labelEn: "Tasks", groupZh: "概览与资源", groupEn: "Overview & Resources", icon: ListChecks, color: "#ff2d55" },
+  { id: "models", labelZh: "模型与档位", labelEn: "Models & Tiers", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Cpu, color: "#af52de" },
+  { id: "modelRules", labelZh: "模型规则", labelEn: "Model Rules", groupZh: "模型与路由", groupEn: "Models & Routing", icon: ShieldCheck, color: "#30b0c7" },
+  { id: "modelLimits", labelZh: "限流映射", labelEn: "Rate Limits", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Gauge, color: "#8e8e93" },
+  { id: "quotascan", labelZh: "额度扫描", labelEn: "Quota Scan", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Radar, color: "#32ade6" },
+  { id: "proxies", labelZh: "代理池", labelEn: "Proxies", groupZh: "模型与路由", groupEn: "Models & Routing", icon: Network, color: "#00c7be" },
+  { id: "logs", labelZh: "运行日志", labelEn: "Logs", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: ScrollText, color: "#636366" },
+  { id: "service", labelZh: "服务状态", labelEn: "Service", groupZh: "监控与配置", groupEn: "Monitoring & Config", icon: Activity, color: "#ff3b30" },
 ];
 
-const ACC_COLORS = ["#0a84ff", "#ff9f0a", "#30d158", "#bf5af2", "#ff6482", "#64d2ff", "#ffd60a", "#5e5ce6"];
+const ACC_COLORS = ["#007aff", "#ff9500", "#34c759", "#af52de", "#ff2d55", "#32ade6", "#ffcc00", "#5856d6"];
 
 function Icon({ d, size = 18, sw = 1.5 }: { d: string; size?: number; sw?: number }) {
   return (
@@ -256,14 +152,14 @@ const signed = (v: number): string => `${v > 0 ? "+" : ""}${fmt(v)}`;
 
 function Chip({ tone, children }: { tone: "ok" | "warn" | "bad" | "dim" | "blue"; children: ReactNode }) {
   const colors: Record<string, { background: string; color: string }> = {
-    ok: { background: "rgba(48,209,88,.18)", color: "var(--ok)" },
-    warn: { background: "rgba(255,159,10,.18)", color: "var(--warn)" },
-    bad: { background: "rgba(255,69,58,.16)", color: "var(--bad)" },
-    dim: { background: "rgba(127,140,160,.16)", color: "var(--dim)" },
+    ok: { background: "rgba(52,199,89,.15)", color: "var(--ok)" },
+    warn: { background: "rgba(255,149,0,.15)", color: "var(--warn)" },
+    bad: { background: "rgba(255,59,48,.13)", color: "var(--bad)" },
+    dim: { background: "var(--fill)", color: "var(--dim)" },
     blue: { background: "var(--accent-soft)", color: "var(--accent)" },
   };
   return (
-    <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap" style={colors[tone]}>
+    <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap" style={colors[tone]}>
       {children}
     </span>
   );
@@ -271,10 +167,10 @@ function Chip({ tone, children }: { tone: "ok" | "warn" | "bad" | "dim" | "blue"
 
 function Card({ title, sub, right, children }: { title: string; sub?: string; right?: ReactNode; children: ReactNode }) {
   return (
-    <section className="glass p-4 sm:p-5">
+    <section className="card p-5">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold tracking-tight">{title}</h2>
+          <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
           {sub ? <p className="mt-0.5 text-[13px] text-[var(--dim)]">{sub}</p> : null}
         </div>
         {right}
@@ -304,8 +200,8 @@ function KV({ rows }: { rows: [string, ReactNode][] }) {
 function Bar({ value, max, color }: { value: number; max: number; color: string }) {
   const pct = max > 0 ? Math.max(2, Math.min(100, (value / max) * 100)) : 0;
   return (
-    <div className="h-2 overflow-hidden rounded-full bg-[var(--track)]">
-      <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, background: `linear-gradient(90deg, color-mix(in srgb, ${color} 60%, transparent), ${color})` }} />
+    <div className="h-1 overflow-hidden rounded-full bg-[var(--track)]">
+      <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, background: color }} />
     </div>
   );
 }
@@ -328,8 +224,7 @@ function smoothPath(pts: { x: number; y: number }[]): string {
   return d;
 }
 
-function WaveChart({ values, height = 110, color = "var(--accent)", fill = true, fillOpacity = 0.38 }: { values: number[]; height?: number; color?: string; fill?: boolean; fillOpacity?: number }) {
-  const gid = useId().replace(/[^a-zA-Z0-9]/g, "");
+function WaveChart({ values, height = 110, color = "var(--accent)", fill = true, fillOpacity = 0.05 }: { values: number[]; height?: number; color?: string; fill?: boolean; fillOpacity?: number }) {
   const W = 640;
   const H = height;
   if (values.length < 2) return <Empty text={t("暂无趋势数据", "No trend data yet")} />;
@@ -345,14 +240,8 @@ function WaveChart({ values, height = 110, color = "var(--accent)", fill = true,
   const line = smoothPath(pts);
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height }} preserveAspectRatio="none" role="img" aria-label={t("合计积分波浪走势", "Total credits wave trend")}>
-      <defs>
-        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" style={{ stopColor: color }} stopOpacity={fillOpacity} />
-          <stop offset="100%" style={{ stopColor: color }} stopOpacity="0.02" />
-        </linearGradient>
-      </defs>
-      {fill ? <path d={`${line} L ${W - 4} ${H} L 4 ${H} Z`} fill={`url(#${gid})`} /> : null}
-      <path d={line} fill="none" style={{ stroke: color }} strokeWidth="3" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      {fill ? <path d={`${line} L ${W - 4} ${H} L 4 ${H} Z`} style={{ fill: color }} fillOpacity={fillOpacity} /> : null}
+      <path d={line} fill="none" style={{ stroke: color }} strokeWidth="1.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
@@ -389,12 +278,9 @@ export function App() {
   const queryClient = useQueryClient();
   const [base, setBase] = useState(() => localStorage.getItem(LS_BASE) ?? "");
   const [key, setKey] = useState(() => localStorage.getItem(LS_KEY) ?? "");
-  const [showCreds, setShowCreds] = useState(() => !localStorage.getItem(LS_BASE) || !localStorage.getItem(LS_KEY));
+  const [showCreds, setShowCreds] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [showTheme, setShowTheme] = useState(false);
-  const [themeColor, setThemeColor] = useState(
-    () => parseHex(localStorage.getItem(LS_THEME_COLOR) ?? "") ?? DEFAULT_COLOR,
-  );
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     const m = localStorage.getItem(LS_THEME_MODE);
     return m === "light" || m === "dark" ? m : "auto";
@@ -405,21 +291,119 @@ export function App() {
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem(LS_LANG) === "en" ? "en" : "zh"));
   LANG = lang;
   const dark = themeMode === "dark" || (themeMode === "auto" && systemDark);
-  const theme = useMemo(() => buildTheme(themeColor, dark), [themeColor, dark]);
+  const theme = useMemo(() => buildTheme(dark), [dark]);
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
+  // appliedRef：服务端设置已成功读回并应用。读失败不置位，后续重试成功还能恢复，
+  // 不能像旧版那样一次失败就永久放弃恢复。
+  const appliedRef = useRef(false);
+  const dirtyPrefsRef = useRef(false); // 用户在恢复完成前改了外观/语言，以用户为准
+  const credsDirtyRef = useRef(false); // 用户已手动填了地址密码，不被迟到的恢复覆盖
+  const prefTimer = useRef<number | undefined>(undefined);
+  const pendingPrefsRef = useRef<{ themeMode: ThemeMode; lang: Lang } | null>(null);
+  const prefFailToastAt = useRef(0);
+  const flushPrefs = () => {
+    const p = pendingPrefsRef.current;
+    if (!p) return;
+    pendingPrefsRef.current = null;
+    window.clearTimeout(prefTimer.current);
+    void api.saveSettings(p).then((r) => {
+      if (!r.ok && Date.now() - prefFailToastAt.current > 10000) {
+        prefFailToastAt.current = Date.now();
+        showToast(t("外观保存失败，下次打开可能恢复默认", "Appearance save failed — may reset next time"), false);
+      }
+    }).catch(() => {
+      if (Date.now() - prefFailToastAt.current > 10000) {
+        prefFailToastAt.current = Date.now();
+        showToast(t("外观保存失败，下次打开可能恢复默认", "Appearance save failed — may reset next time"), false);
+      }
+    });
+  };
   useEffect(() => {
-    localStorage.setItem(LS_THEME_COLOR, themeColor);
+    const onHide = () => flushPrefs();
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
     localStorage.setItem(LS_THEME_MODE, themeMode);
     localStorage.setItem(LS_LANG, lang);
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
     document.documentElement.style.colorScheme = dark ? "dark" : "light";
     document.body.style.backgroundColor = theme.bg;
-  }, [themeColor, themeMode, lang, dark, theme.bg]);
+    if (appliedRef.current || dirtyPrefsRef.current) {
+      // 防抖落库，关页面时 pagehide 立即补发，不丢最后一次。
+      pendingPrefsRef.current = { themeMode, lang };
+      window.clearTimeout(prefTimer.current);
+      prefTimer.current = window.setTimeout(flushPrefs, 400);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [themeMode, lang, dark, theme.bg]);
+  const pickThemeMode = (m: ThemeMode) => { dirtyPrefsRef.current = true; setThemeMode(m); };
+  const pickLang = (l: Lang) => { dirtyPrefsRef.current = true; setLang(l); };
+
+  // 持久化设置：服务端为准。服务端有地址密码就直接用（localStorage 被清也不丢）；
+  // 服务端没有但本机旧存还在，就迁移上去；两边都没有才弹填写窗。
+  const settingsQ = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api.getSettings({}),
+    staleTime: Infinity,
+    retry: 2,
+    refetchOnWindowFocus: false,
+  });
+  useEffect(() => {
+    if (appliedRef.current) return;
+    if (settingsQ.isError) {
+      // 不置 appliedRef：下次打开/重试成功后仍能恢复；先按本机缓存决定是否弹窗。
+      if (!credsDirtyRef.current && (!localStorage.getItem(LS_BASE) || !localStorage.getItem(LS_KEY))) setShowCreds(true);
+      return;
+    }
+    const sv = settingsQ.data;
+    if (!sv) return;
+    if (!sv.ok) {
+      if (!credsDirtyRef.current && (!localStorage.getItem(LS_BASE) || !localStorage.getItem(LS_KEY))) setShowCreds(true);
+      return;
+    }
+    appliedRef.current = true;
+    const localBase = localStorage.getItem(LS_BASE) ?? "";
+    const localKey = localStorage.getItem(LS_KEY) ?? "";
+    const migrate: { base?: string; key?: string; themeMode?: ThemeMode; lang?: Lang } = {};
+    if (!credsDirtyRef.current) {
+      if (sv.base && sv.key) {
+        setBase(sv.base);
+        setKey(sv.key);
+        localStorage.setItem(LS_BASE, sv.base);
+        localStorage.setItem(LS_KEY, sv.key);
+        setShowCreds(false);
+      } else if (localBase && localKey) {
+        migrate.base = localBase;
+        migrate.key = localKey;
+        setShowCreds(false);
+      } else {
+        setShowCreds(true);
+      }
+    }
+    if (dirtyPrefsRef.current) {
+      // 用户已先改了外观/语言：把当前选择落库，不被服务端旧值覆盖。
+      migrate.themeMode = themeMode;
+      migrate.lang = lang;
+    } else {
+      if (sv.themeMode === "light" || sv.themeMode === "dark" || sv.themeMode === "auto") setThemeMode(sv.themeMode);
+      else migrate.themeMode = themeMode;
+      if (sv.lang === "zh" || sv.lang === "en") setLang(sv.lang);
+      else migrate.lang = lang;
+    }
+    if (Object.keys(migrate).length > 0) void api.saveSettings(migrate).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsQ.data, settingsQ.isError]);
   const [section, setSection] = useState("accounts");
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -450,13 +434,75 @@ export function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 3600);
   };
 
+  // 快速路径：核心（overview+波浪+版本）一条连接流水线一次拉完
+  // 立刻渲染，其余板块后台一次补齐。零重试、零等待——旧版三层
+  // 重试叠加是刷新几十秒的来源。
+  const fetchStage = async (only: string[], timeoutMs: number) => {
+    return Promise.race([
+      api.fetchPanel({ base, key, only }),
+      new Promise<never>((_, reject) =>
+        window.setTimeout(() => reject(new Error("panel-timeout")), timeoutMs),
+      ),
+    ]);
+  };
   const panel = useQuery({
     queryKey: ["panel", base, key],
-    queryFn: () => api.fetchPanel({ base, key }),
+    queryFn: () => fetchStage(["overview", "balhist", "update"], 20000),
     enabled: !!base && !!key && !showCreds,
     staleTime: 0,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    placeholderData: (prev) => prev,
   });
+  const [filling, setFilling] = useState(false);
+  const fillTokenRef = useRef("");
+  useEffect(() => {
+    const d = panel.data;
+    if (!d?.ok || !base || !key) return;
+    const token = `${base}|${d.fetchedAt}`;
+    if (fillTokenRef.current === token) return;
+    fillTokenRef.current = token;
+    let cancelled = false;
+    const merge = (r: typeof d) => {
+      queryClient.setQueryData<typeof d>(["panel", base, key], (old) => {
+        if (!old) return r;
+        const sectionErrors = { ...old.sectionErrors, ...r.sectionErrors };
+        for (const name of Object.keys(r.sections)) delete sectionErrors[name];
+        return {
+          ...old,
+          sections: { ...old.sections, ...r.sections },
+          sectionErrors,
+          elapsedMs: old.elapsedMs + r.elapsedMs,
+        };
+      });
+    };
+    void (async () => {
+      setFilling(true);
+      try {
+        const rest = ["usage", "packages", "tasks", "models", "modelRules", "modelLimits", "quotascan", "proxies", "config", "agents", "logs"];
+        const r = await fetchStage(rest, 30000).catch(() => null);
+        if (!cancelled && r?.ok) merge(r);
+      } finally {
+        if (!cancelled) setFilling(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel.data?.fetchedAt, panel.data?.ok, base, key]);
+  const [refreshSecs, setRefreshSecs] = useState(0);
+  useEffect(() => {
+    if (!panel.isFetching) {
+      setRefreshSecs(0);
+      return;
+    }
+    const t0 = Date.now();
+    setRefreshSecs(0);
+    const iv = window.setInterval(() => setRefreshSecs(Math.floor((Date.now() - t0) / 1000)), 500);
+    return () => window.clearInterval(iv);
+  }, [panel.isFetching]);
 
   const data = panel.data;
   const S: Any = data?.sections ?? {};
@@ -467,20 +513,84 @@ export function App() {
     if (data && !data.ok && data.errorKind === "auth") setShowCreds(true);
   }, [data]);
 
-  const op = useMutation({
-    mutationFn: (args: { op: string; uid?: string; label: string }) =>
-      api.panelAction({ base, key, op: args.op, uid: args.uid ?? "" }),
-    onSuccess: (r, args) => {
+  // 操作执行：点了立刻有反馈（toast + 该按钮转「执行中」），只锁自己，
+  // 不再一个慢操作把全部按钮锁死、点了像没反应。破坏性操作先确认。
+  const [pendingOps, setPendingOps] = useState<string[]>([]);
+  const [confirmBox, setConfirmBox] = useState<{ title: string; body: string; run: () => void } | null>(null);
+  const opKeyOf = (opName: string, uid?: string, extra?: OpExtra) =>
+    `${opName}|${uid ?? ""}|${extra?.code ?? ""}|${extra?.value ?? ""}`;
+  const executeOp = async (opName: string, label: string, uid?: string, extra?: OpExtra) => {
+    const k = opKeyOf(opName, uid, extra);
+    if (pendingOps.includes(k)) return;
+    setPendingOps((prev) => [...prev, k]);
+    showToast(t(`${label} 执行中…`, `${label} running…`));
+    try {
+      const r = await api.panelAction({
+        base, key, op: opName, uid: uid ?? "",
+        code: extra?.code ?? "", value: extra?.value ?? "", value2: extra?.value2 ?? "",
+        text: extra?.text ?? "", flag: extra?.flag ?? false,
+        num: extra?.num ?? 0, num2: extra?.num2 ?? 0, num3: extra?.num3 ?? 0,
+        list: extra?.list ?? [],
+      });
       if (r.ok) {
-        showToast(r.message ?? t(`${args.label}已执行`, `${args.label} done`));
-        window.setTimeout(() => void panel.refetch(), 2500);
+        showToast(r.message ?? t(`${label}已执行`, `${label} done`));
+        if (extra?.onData) extra.onData(r.data);
+        window.setTimeout(() => void panel.refetch(), 1200);
       } else {
-        showToast(r.error ?? t(`${args.label}失败`, `${args.label} failed`), false);
+        showToast(r.error ?? t(`${label}失败`, `${label} failed`), false);
       }
-    },
-    onError: (e) => showToast(e instanceof Error ? e.message : t("操作失败", "Action failed"), false),
-  });
-  const runOp = (opName: string, label: string, uid?: string) => op.mutate({ op: opName, label, uid });
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : t("操作失败", "Action failed"), false);
+    } finally {
+      setPendingOps((prev) => prev.filter((x) => x !== k));
+    }
+  };
+  const runOp: RunOp = (opName, label, uid, extra) => {
+    if (extra?.confirm) {
+      setConfirmBox({ title: label, body: extra.confirm, run: () => void executeOp(opName, label, uid, extra) });
+    } else {
+      void executeOp(opName, label, uid, extra);
+    }
+  };
+  const isPending = (opName: string, uid?: string, extra?: OpExtra) =>
+    pendingOps.includes(opKeyOf(opName, uid, extra));
+
+  // 按需补拉板块专属接口（活动/券码/错误汇总等），不拖慢首屏快速路径。
+  const mergeSections = (r: { sections: Record<string, unknown>; sectionErrors: Record<string, string> }) => {
+    queryClient.setQueryData(["panel", base, key], (old: Any) => {
+      if (!old) return old;
+      const sectionErrors = { ...old.sectionErrors, ...r.sectionErrors };
+      for (const name of Object.keys(r.sections)) delete sectionErrors[name];
+      return { ...old, sections: { ...old.sections, ...r.sections }, sectionErrors };
+    });
+  };
+  const fetchExtra = async (names: string[], opts?: { usageHours?: number; balhistDays?: number }) => {
+    if (!base || !key || names.length === 0) return;
+    const r = await fetchStage2(names, opts).catch(() => null);
+    if (r?.ok) mergeSections(r);
+  };
+  const fetchStage2 = (only: string[], opts?: { usageHours?: number; balhistDays?: number }) =>
+    Promise.race([
+      api.fetchPanel({ base, key, only, usageHours: opts?.usageHours, balhistDays: opts?.balhistDays }),
+      new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("panel-timeout")), 30000)),
+    ]);
+  const [usageHours, setUsageHours] = useState(168);
+  const [balhistDays, setBalhistDays] = useState(7);
+  const pickUsageHours = (h: number) => { setUsageHours(h); void fetchExtra(["usage"], { usageHours: h }); };
+  const pickBalhistDays = (d: number) => { setBalhistDays(d); void fetchExtra(["balhist"], { balhistDays: d }); };
+  const SECTION_EXTRAS: Record<string, string[]> = {
+    usage: ["cacheStats", "creditHistory"],
+    tasks: ["campaign", "vouchers", "tasksQueue"],
+    models: ["modelProbes"],
+    logs: ["errorSummary", "requestMetrics"],
+    service: ["cacheStats", "requestMetrics", "errorSummary"],
+  };
+  useEffect(() => {
+    const extras = SECTION_EXTRAS[section] ?? [];
+    const missing = extras.filter((n) => !(n in (panel.data?.sections ?? {})));
+    if (missing.length && panel.data?.ok) void fetchExtra(missing);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, panel.data?.ok]);
 
   const total = accounts.reduce((a, c) => a + num(c.credits), 0);
   const healthy = num(ov?.healthy);
@@ -507,24 +617,49 @@ export function App() {
   const refreshing = panel.isFetching;
   const currentSection = SECTIONS.find((s) => s.id === section);
   const currentLabel = currentSection ? t(currentSection.labelZh, currentSection.labelEn) : "";
-  const panelError = !data || data.ok ? null
+  const panelError = panel.isError
+    ? panel.error instanceof Error && panel.error.message === "panel-timeout"
+      ? t("连接超时：确认面板在运行、Tailscale 已连接", "Timed out: check the panel and Tailscale")
+      : t(`刷新失败：${panel.error instanceof Error ? panel.error.message : "未知错误"}`, `Refresh failed: ${panel.error instanceof Error ? panel.error.message : "unknown error"}`)
+    : !data || data.ok ? null
     : data.errorKind === "auth" ? t("密码不对或已失效，重新填写", "Wrong or expired password — please re-enter it")
-    : data.errorKind === "network" ? t("连不上这个地址：确认面板在运行、Tailscale 已连接、地址端口无误", "Cannot reach this address: check the panel is running, Tailscale is connected, and the address/port are right")
+    : data.errorKind === "network" ? t("连不上：确认面板在运行、Tailscale 已连接、地址端口无误", "Unreachable: check the panel is running, Tailscale is connected, and the address/port are right")
     : data.errorKind === "bad_address" ? t("地址格式不对，填如 100.x.x.x:7863", "Bad address format, e.g. 100.x.x.x:7863")
     : data.errorKind === "forbidden" ? t("只有空间所有者能连接面板接口", "Only the space owner can connect to the panel")
     : data.error;
 
   const saveCreds = (b: string, k: string) => {
+    credsDirtyRef.current = true;
     localStorage.setItem(LS_BASE, b);
     localStorage.setItem(LS_KEY, k);
     setBase(b);
     setKey(k);
     setShowCreds(false);
     void queryClient.invalidateQueries({ queryKey: ["panel"] });
+    // 落库结果明确提示：成功说清下次自动连接，失败说清还要重填，不静默。
+    void api.saveSettings({ base: b, key: k }).then((r) => {
+      if (r.ok) {
+        showToast(t("已保存，下次打开自动连接", "Saved — will auto-connect next time"));
+        void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      } else {
+        showToast(t(`保存失败（${r.error ?? "未知错误"}），下次打开可能还要重填`, `Save failed (${r.error ?? "unknown"}), you may need to re-enter next time`), false);
+      }
+    }).catch((e) => showToast(t(`保存失败（${e instanceof Error ? e.message : "未知错误"}），下次打开可能还要重填`, "Save failed, you may need to re-enter next time"), false));
   };
   const clearCreds = () => {
+    setConfirmBox({
+      title: t("清除保存的地址密码", "Clear saved address & password"),
+      body: t("清除后下次打开要重新填写面板地址和密码。确认清除？", "You will need to re-enter the panel address and password next time. Clear anyway?"),
+      run: doClearCreds,
+    });
+  };
+  const doClearCreds = () => {
+    credsDirtyRef.current = true;
     localStorage.removeItem(LS_BASE);
     localStorage.removeItem(LS_KEY);
+    void api.clearCreds({}).then((r) => {
+      if (!r.ok) showToast(t("清除失败，保存的地址密码可能还在", "Clear failed — saved credentials may remain"), false);
+    }).catch(() => showToast(t("清除失败，保存的地址密码可能还在", "Clear failed — saved credentials may remain"), false));
     setBase("");
     setKey("");
     setDrawer(false);
@@ -532,33 +667,29 @@ export function App() {
   };
 
   return (
-    <div className="bg-scene min-h-screen text-[var(--text)]" style={theme.vars}>
-      <SafeAreaTopScrim backgroundColor="transparent" />
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]" style={theme.vars}>
+      <SafeAreaTopScrim variant="solid" backgroundColor={theme.bg} />
       <main className="mx-auto w-full max-w-3xl px-4 pt-3 pb-16 sm:px-5">
         {/* 顶栏：顶部留白用 main 的 pt-3（与 sticky top-3 一致），
             不能用顶栏 mt，外边距会塌陷到背景外导致静止时贴顶 */}
         <div
-          className="glass sticky top-3 z-30 flex items-center gap-2 py-2 pr-2 pl-2"
-          style={{ borderRadius: 22 }}
+          className="card sticky top-3 z-30 flex items-center gap-2 py-2 pr-2 pl-2"
+          style={{ borderRadius: 20 }}
         >
           <button
             type="button"
             aria-label={t("打开侧边栏", "Open sidebar")}
             onClick={() => setDrawer(true)}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[13px] text-[var(--text)] transition active:scale-95"
-            style={{
-              background: "linear-gradient(160deg, var(--accent-soft-strong), var(--accent2-soft))",
-              border: "1px solid var(--glass-line)",
-              boxShadow: "inset 0 1px 0 rgba(255,255,255,.7)",
-            }}
+            style={{ background: "var(--fill)" }}
           >
             <Icon d="M2.5 4.5h11M2.5 8h7.5M2.5 11.5h11" size={16} sw={1.9} />
           </button>
           <button type="button" aria-label={t("回到主页开头", "Back to top")} onClick={backToTop} className="min-w-0 flex-1 text-left">
             <div className="flex items-baseline gap-2">
-              <span className="truncate text-[15px] leading-tight font-extrabold tracking-tight">{t("WorkBuddy 面板", "WorkBuddy")}</span>
+              <span className="truncate text-[15px] leading-tight font-semibold tracking-tight">{t("WorkBuddy 面板", "WorkBuddy")}</span>
               <span
-                className="shrink-0 rounded-full px-2 py-px text-[11px] leading-4 font-bold"
+                className="shrink-0 rounded-full px-2 py-px text-[11px] leading-4 font-semibold"
                 style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
               >
                 {currentLabel}
@@ -568,14 +699,11 @@ export function App() {
               <span
                 aria-hidden
                 className="h-1.5 w-1.5 shrink-0 rounded-full"
-                style={{
-                  background: refreshing ? "var(--warn)" : data?.ok ? "var(--ok)" : "var(--dim)",
-                  boxShadow: data?.ok && !refreshing ? "0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent)" : undefined,
-                }}
+                style={{ background: refreshing ? "var(--warn)" : data?.ok ? "var(--ok)" : "var(--dim)" }}
               />
               <span className="num truncate">
                 {refreshing
-                  ? t("刷新中…", "Refreshing…")
+                  ? t(`刷新中… ${refreshSecs} 秒`, `Refreshing… ${refreshSecs}s`)
                   : data?.ok
                     ? t(`${fmtDate(data.fetchedAt)} 更新 · 用时 ${(data.elapsedMs / 1000).toFixed(1)} 秒`, `Updated ${fmtDate(data.fetchedAt)} · ${(data.elapsedMs / 1000).toFixed(1)}s`)
                     : t("未连接", "Not connected")}
@@ -583,7 +711,7 @@ export function App() {
             </div>
           </button>
           <div
-            className="glass-soft flex shrink-0 items-center rounded-full p-0.5"
+            className="cell flex shrink-0 items-center rounded-full p-0.5"
             role="group"
             aria-label={t("语言切换", "Language")}
           >
@@ -593,11 +721,11 @@ export function App() {
                 type="button"
                 aria-label={l === "zh" ? "切换到中文" : "Switch to English"}
                 aria-pressed={lang === l}
-                onClick={() => setLang(l)}
-                className="flex h-8 min-w-7 items-center justify-center rounded-full px-1 text-[12.5px] font-bold transition active:scale-95"
+                onClick={() => pickLang(l)}
+                className="flex h-8 min-w-7 items-center justify-center rounded-full px-1 text-[12.5px] font-semibold transition active:scale-95"
                 style={
                   lang === l
-                    ? { background: "linear-gradient(180deg, var(--accent-light), var(--accent))", color: "var(--on-accent)", boxShadow: "inset 0 1px 0 rgba(255,255,255,.5), var(--shadow-accent)" }
+                    ? { background: "var(--thumb)", color: "var(--text)" }
                     : { color: "var(--dim)" }
                 }
               >
@@ -610,35 +738,49 @@ export function App() {
             aria-label={t("回到顶部", "Back to top")}
             title={t("回到顶部", "Back to top")}
             onClick={backToTop}
-            className="glass-soft flex h-9 w-9 shrink-0 items-center justify-center rounded-[13px] transition active:scale-95"
+            className="cell flex h-9 w-9 shrink-0 items-center justify-center rounded-[13px] transition active:scale-95"
           >
             <Icon d="M8 12.6V3.6M4.4 6.8 8 3.2l3.6 3.6" size={15} sw={1.9} />
           </button>
         </div>
 
-        {data && !data.ok && data.errorKind !== "auth" ? (
-          <div className="glass pop-in mt-3 p-4 text-center" role="alert">
+        {panelError && !(data && !data.ok && data.errorKind === "auth") ? (
+          <div className="card pop-in mt-3 p-4 text-center" role="alert">
             <p className="font-semibold text-[var(--bad)]">{panelError}</p>
             <div className="mt-3 flex justify-center gap-2">
-              <button type="button" onClick={() => void panel.refetch()} className="primary-btn rounded-full px-5 py-2 text-sm font-bold">{t("重试", "Retry")}</button>
-              <button type="button" onClick={() => setShowCreds(true)} className="glass-btn rounded-full px-5 py-2 text-sm font-semibold">{t("改地址密码", "Edit address & password")}</button>
+              <button type="button" onClick={() => void panel.refetch()} className="btn-gray rounded-full px-4 py-1.5 text-sm font-medium" style={{ color: "var(--accent)" }}>{t("重试", "Retry")}</button>
+              <button type="button" onClick={() => setShowCreds(true)} className="btn-gray rounded-full px-4 py-1.5 text-sm font-medium">{t("改地址密码", "Edit address & password")}</button>
             </div>
           </div>
         ) : null}
 
         {/* 主卡：合计 + 健康环 + 波浪 */}
-        <section className="glass mt-3 p-4 sm:p-5" aria-label={t("合计积分", "Total credits")}>
-          <div className="flex items-center gap-4">
-            <HealthRing healthy={healthy} total={totalAcc} color={theme.accent} />
+        <section className="card mt-3 p-5" aria-label={t("合计积分", "Total credits")}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-[13px] text-[var(--dim)]">{totalAcc > 0 ? t(`${totalAcc} 号合计积分`, `Total credits · ${totalAcc} accounts`) : t("合计积分", "Total credits")}</div>
+            <button
+              type="button"
+              disabled={refreshing || !base}
+              onClick={() => void panel.refetch()}
+              aria-label={t("刷新", "Refresh")}
+              className="btn-gray flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium disabled:opacity-50"
+            >
+              <span className={refreshing ? "spin inline-flex" : "inline-flex"}>
+                <Icon d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 1.8v2.7h-2.7" size={13} sw={1.8} />
+              </span>
+              {refreshing ? t(`刷新中 ${refreshSecs} 秒`, `Refreshing ${refreshSecs}s`) : t("刷新", "Refresh")}
+            </button>
+          </div>
+          <div className="mt-3 flex items-center gap-4">
+            <HealthRing healthy={healthy} total={totalAcc} color="var(--ok)" />
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-medium text-[var(--dim)]">{totalAcc > 0 ? t(`${totalAcc} 号合计积分`, `Total credits · ${totalAcc} accounts`) : t("合计积分", "Total credits")}</div>
-              <div className="num text-[44px] leading-none font-extrabold tracking-tight sm:text-[54px]">
+              <div className="num text-[34px] leading-none font-semibold tracking-tight sm:text-[38px]">
                 {panel.isPending && base ? "…" : fmt(total)}
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                 {todayChange !== null ? (
                   <span>
-                    {t("今日", "Today")} <b className="num" style={{ color: todayChange < 0 ? "var(--bad)" : "var(--ok)" }}>{signed(todayChange)}</b>
+                    {t("今日", "Today")} <span className="num font-semibold" style={{ color: todayChange < 0 ? "var(--bad)" : "var(--ok)" }}>{signed(todayChange)}</span>
                   </span>
                 ) : null}
                 <span className="text-[var(--dim)]">{t("签到", "Check-in")} {checkedIn}/{totalAcc || accounts.length}</span>
@@ -652,35 +794,30 @@ export function App() {
               <span className="num">{t("低", "Low")} {fmt(Math.min(...wave))} · {t("高", "High")} {fmt(Math.max(...wave))}</span>
             ) : null}
           </div>
-          <WaveChart values={wave} height={104} color={theme.accent} fillOpacity={dark ? 0.26 : 0.38} />
-          <button
-            type="button"
-            disabled={refreshing || !base}
-            onClick={() => void panel.refetch()}
-            aria-label={t("刷新", "Refresh")}
-            className="primary-btn mt-2 flex w-full items-center justify-center gap-2 rounded-full py-3.5 text-base font-bold"
-          >
-            <span className={refreshing ? "spin inline-flex" : "inline-flex"}>
-              <Icon d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 1.8v2.7h-2.7" size={16} sw={1.8} />
-            </span>
-            {refreshing ? t("刷新中…", "Refreshing…") : t("刷新", "Refresh")}
-          </button>
-          <p className="mt-2 text-center text-xs text-[var(--dim)]">
-            {data?.ok ? t(`接口直连 · 本次用时 ${(data.elapsedMs / 1000).toFixed(1)} 秒`, `Direct API · ${(data.elapsedMs / 1000).toFixed(1)}s this time`) : t("点刷新接口直连拉取全部数据", "Tap Refresh to pull everything via the API")}
+          <WaveChart values={wave} height={84} color={theme.accent} fillOpacity={0.05} />
+          <p className="mt-1.5 text-xs text-[var(--dim)]">
+            {refreshing ? t("接口直连拉取中…", "Pulling via API…") : filling ? t("核心数据已到，其余板块补齐中…", "Core data in — loading remaining sections…") : data?.ok ? t(`接口直连 · 本次用时 ${(data.elapsedMs / 1000).toFixed(1)} 秒${Object.keys(data.sectionErrors).length ? ` · ${Object.keys(data.sectionErrors).length} 个板块没拉到，点刷新重试` : ""}`, `Direct API · ${(data.elapsedMs / 1000).toFixed(1)}s${Object.keys(data.sectionErrors).length ? ` · ${Object.keys(data.sectionErrors).length} sections missing — tap Refresh` : ""}`) : t("点刷新接口直连拉取全部数据", "Tap Refresh to pull everything via the API")}
           </p>
         </section>
 
         {/* 板块内容 */}
         <div ref={sectionRef} className="mt-3 flex flex-col gap-3" key={section}>
-          <SectionBody
-            section={section}
-            S={S}
-            accounts={accounts}
-            loading={panel.isPending && !!base}
-            runOp={runOp}
-            opPending={op.isPending}
-            sectionErrors={data?.sectionErrors ?? {}}
-          />
+          <SectionBoundary key={section}>
+            <SectionBody
+              section={section}
+              S={S}
+              accounts={accounts}
+              loading={panel.isPending && !!base}
+              runOp={runOp}
+              isPending={isPending}
+              usageHours={usageHours}
+              pickUsageHours={pickUsageHours}
+              balhistDays={balhistDays}
+              pickBalhistDays={pickBalhistDays}
+              fetchExtra={fetchExtra}
+              sectionErrors={data?.sectionErrors ?? {}}
+            />
+          </SectionBoundary>
         </div>
 
         <footer className="mt-6 pb-safe text-center text-xs leading-relaxed text-[var(--dim)]">
@@ -693,14 +830,14 @@ export function App() {
       {/* 侧边栏抽屉 */}
       {drawer ? (
         <div className="fixed inset-0 z-40">
-          <button type="button" aria-label={t("关闭侧边栏", "Close sidebar")} className="fade-in absolute inset-0 backdrop-blur-[2px]" style={{ background: "var(--overlay)" }} onClick={() => setDrawer(false)} />
-          <aside className="glass drawer-in absolute top-2 bottom-2 left-2 flex w-[272px] max-w-[84vw] flex-col p-3" aria-label={t("侧边栏", "Sidebar")}>
+          <button type="button" aria-label={t("关闭侧边栏", "Close sidebar")} className="fade-in absolute inset-0 z-0" style={{ background: "var(--overlay)" }} onClick={() => setDrawer(false)} />
+          <aside className="drawer-in absolute inset-y-0 left-0 z-10 flex w-[272px] max-w-[84vw] flex-col border-r border-[var(--divider)] bg-[var(--surface)] px-3 pt-3 pb-safe-offset-3" style={{ boxShadow: "none" }} aria-label={t("侧边栏", "Sidebar")}>
             <div className="flex items-center justify-between px-1.5 pt-1 pb-2">
               <div>
-                <div className="text-base font-extrabold">{t("WorkBuddy 面板", "WorkBuddy Panel")}</div>
+                <div className="text-base font-semibold">{t("WorkBuddy 面板", "WorkBuddy Panel")}</div>
                 <div className="text-xs text-[var(--dim)]">{healthy}/{totalAcc} {t("健康", "healthy")} · {t("合计", "Total")} <span className="num">{fmt(total)}</span></div>
               </div>
-              <button type="button" aria-label={t("关闭", "Close")} onClick={() => setDrawer(false)} className="glass-btn flex h-9 w-9 items-center justify-center rounded-full">
+              <button type="button" aria-label={t("关闭", "Close")} onClick={() => setDrawer(false)} className="btn-gray flex h-9 w-9 items-center justify-center rounded-full">
                 <Icon d="M4 4l8 8M12 4l-8 8" size={15} />
               </button>
             </div>
@@ -711,7 +848,7 @@ export function App() {
                 { zh: "监控与配置", en: "Monitoring & Config" },
               ].map((group) => (
                 <div key={group.zh} className="mb-1">
-                  <div className="px-2.5 pt-1.5 pb-0.5 text-xs font-bold tracking-wide text-[var(--dim)]">{t(group.zh, group.en)}</div>
+                  <div className="px-2.5 pt-1.5 pb-0.5 text-xs font-semibold tracking-wide text-[var(--dim)]">{t(group.zh, group.en)}</div>
                   {SECTIONS.filter((s) => s.groupZh === group.zh).map((s) => (
                     <button
                       key={s.id}
@@ -719,14 +856,18 @@ export function App() {
                       aria-label={t(s.labelZh, s.labelEn)}
                       aria-current={section === s.id ? "page" : undefined}
                       onClick={() => goSection(s.id)}
-                      className="flex w-full items-center gap-2.5 rounded-2xl px-2.5 py-[7px] text-left text-[15px] font-semibold transition-colors"
+                      className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-[5px] text-left text-[15px] transition-colors"
                       style={
-                        section === s.id
-                          ? { background: "linear-gradient(180deg, var(--accent-light), var(--accent))", color: "var(--on-accent)", boxShadow: "inset 0 1px 0 rgba(255,255,255,.5), var(--shadow-accent)" }
-                          : undefined
+                        section === s.id ? { background: "var(--selected)" } : undefined
                       }
                     >
-                      <Icon d={s.icon} size={18} />
+                      <span
+                        aria-hidden
+                        className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[9px] text-white"
+                        style={{ background: s.color }}
+                      >
+                        <s.icon size={17} strokeWidth={2.2} />
+                      </span>
                       {t(s.labelZh, s.labelEn)}
                     </button>
                   ))}
@@ -735,25 +876,23 @@ export function App() {
             </nav>
             <button
               type="button"
-              aria-label={t("外观与主题色", "Appearance & theme color")}
+              aria-label={t("外观与明暗模式", "Appearance & mode")}
               onClick={() => { setDrawer(false); setShowTheme(true); }}
-              className="glass-soft mt-1.5 flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-left transition active:scale-[.98]"
+              className="cell mt-1.5 flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-left transition active:scale-[.98]"
             >
               <span
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-[var(--accent)]"
-                style={{ background: "linear-gradient(160deg, var(--accent-soft-strong), var(--accent2-soft))" }}
+                aria-hidden
+                className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[9px] text-white"
+                style={{ background: "#5856d6" }}
               >
-                <Icon d="M8 1.8a6.2 6.2 0 1 0 0 12.4c.9 0 1.3-.7 1.3-1.4 0-.8.6-1.2 1.4-1.2h1.1A3.4 3.4 0 0 0 15.2 8C15.2 4.6 12 1.8 8 1.8ZM5.2 5.6h.01M8.2 4.4h.01M11 5.8h.01" size={17} sw={1.6} />
+                <Moon size={17} strokeWidth={2.2} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[14px] leading-tight font-bold">{t("外观 · 主题色", "Appearance · Theme")}</span>
+                <span className="block text-[14px] leading-tight font-semibold">{t("外观 · 明暗", "Appearance")}</span>
                 <span className="block text-xs text-[var(--dim)]">
                   {themeMode === "auto" ? t("跟随系统", "System") : themeMode === "dark" ? t("深色", "Dark") : t("浅色", "Light")}
-                  {" · "}
-                  <span className="num">{themeColor}</span>
                 </span>
               </span>
-              <span aria-hidden className="h-6 w-6 shrink-0 rounded-full border border-white/60 shadow-inner" style={{ background: themeColor }} />
               <Icon d="M6 3.5 10.5 8 6 12.5" size={14} sw={1.8} />
             </button>
             <div className="mt-2 border-t border-[var(--divider)] px-2.5 pt-2.5 pb-1">
@@ -762,7 +901,7 @@ export function App() {
                   <span className="absolute inline-flex h-full w-full rounded-full opacity-40" style={{ background: data?.ok ? "var(--ok)" : "var(--warn)" }} />
                   <span className="relative inline-flex h-2 w-2 rounded-full" style={{ background: data?.ok ? "var(--ok)" : "var(--warn)" }} />
                 </span>
-                <span className="shrink-0 font-semibold">{data?.ok ? t("已连接", "Connected") : base ? t("未连接", "Not connected") : t("未填写地址", "No address yet")}</span>
+                <span className="shrink-0 font-semibold" style={{ color: data?.ok ? "var(--ok)" : "var(--warn)" }}>{data?.ok ? t("已连接", "Connected") : base ? t("未连接", "Not connected") : t("未填写地址", "No address yet")}</span>
                 <span className="num min-w-0 truncate text-xs text-[var(--dim)]">{base}</span>
               </div>
               <div className="num mt-1.5 text-xs text-[var(--dim)]">
@@ -775,8 +914,8 @@ export function App() {
                 </a>
               </div>
               <div className="mt-2 flex items-center gap-1">
-                <button type="button" onClick={() => { setDrawer(false); setShowCreds(true); }} className="glass-btn rounded-full px-3 py-1 text-xs font-semibold">{t("改地址密码", "Edit address & password")}</button>
-                <button type="button" onClick={clearCreds} className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--dim)] transition-colors hover:text-[var(--bad)]">{t("清除本机保存", "Clear saved")}</button>
+                <button type="button" onClick={() => { setDrawer(false); setShowCreds(true); }} className="btn-gray rounded-full px-3 py-1 text-xs font-semibold">{t("改地址密码", "Edit address & password")}</button>
+                <button type="button" onClick={clearCreds} className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--dim)] transition-colors hover:text-[var(--bad)]">{t("清除保存的地址密码", "Clear saved address & password")}</button>
               </div>
               <div className="mt-2.5 text-[11px] tracking-wide text-[var(--dim)]">{t("MuTu 利用 Muse app 制作", "Made by MuTu using the Muse app")}</div>
             </div>
@@ -785,13 +924,10 @@ export function App() {
       ) : null}
 
       {showTheme ? (
-        <ThemeSheet
-          color={themeColor}
+        <AppearanceSheet
           mode={themeMode}
           dark={dark}
-          onColor={setThemeColor}
-          onMode={setThemeMode}
-          onReset={() => { setThemeColor(DEFAULT_COLOR); setThemeMode("auto"); }}
+          onMode={pickThemeMode}
           onClose={() => setShowTheme(false)}
         />
       ) : null}
@@ -807,9 +943,30 @@ export function App() {
         />
       ) : null}
 
+      {confirmBox ? (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center p-3 pb-safe sm:items-center">
+          <button type="button" aria-label={t("取消", "Cancel")} onClick={() => setConfirmBox(null)} className="fade-in absolute inset-0" style={{ background: "var(--overlay)" }} />
+          <div className="card pop-in relative w-full max-w-sm p-5" role="alertdialog" aria-modal="true" aria-label={confirmBox.title}>
+            <h2 className="text-[17px] font-semibold">{confirmBox.title}</h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">{confirmBox.body}</p>
+            <div className="mt-4 flex gap-2">
+              <button type="button" onClick={() => setConfirmBox(null)} className="btn-gray flex-1 rounded-full py-2.5 text-sm font-semibold">{t("取消", "Cancel")}</button>
+              <button
+                type="button"
+                onClick={() => { const run = confirmBox.run; setConfirmBox(null); run(); }}
+                className="btn-primary flex-1 rounded-full py-2.5 text-sm font-semibold"
+                style={{ background: "var(--bad)" }}
+              >
+                {t("确认", "Confirm")}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {toast ? (
         <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4 pb-safe">
-          <div className="glass toast-in rounded-full px-4 py-2.5 text-sm font-semibold" style={{ color: toast.ok ? undefined : "var(--bad)" }} role="status">
+          <div className="card toast-in rounded-full px-4 py-2.5 text-sm font-semibold" style={{ color: toast.ok ? undefined : "var(--bad)" }} role="status">
             {toast.text}
           </div>
         </div>
@@ -819,64 +976,45 @@ export function App() {
 }
 
 function HealthRing({ healthy, total, color }: { healthy: number; total: number; color: string }) {
-  const r = 40;
+  const r = 38;
   const c = 2 * Math.PI * r;
   const frac = total > 0 ? healthy / total : 0;
   return (
-    <div className="relative h-[104px] w-[104px] shrink-0" role="img" aria-label={t(`账号健康 ${healthy}/${total}`, `Healthy accounts ${healthy}/${total}`)}>
-      <svg viewBox="0 0 104 104" className="h-full w-full -rotate-90">
-        <circle cx="52" cy="52" r={r} fill="none" stroke="rgba(127,140,160,.22)" strokeWidth="11" />
+    <div className="relative h-[88px] w-[88px] shrink-0" role="img" aria-label={t(`账号健康 ${healthy}/${total}`, `Healthy accounts ${healthy}/${total}`)}>
+      <svg viewBox="0 0 88 88" className="h-full w-full -rotate-90">
+        <circle cx="44" cy="44" r={r} fill="none" stroke="var(--track)" strokeWidth="8" />
         <circle
-          cx="52" cy="52" r={r} fill="none"
-          stroke={frac >= 1 ? color : frac >= 0.5 ? "#ff9f0a" : "#ff453a"}
-          strokeWidth="11" strokeLinecap="round"
+          cx="44" cy="44" r={r} fill="none"
+          stroke={frac >= 1 ? color : frac >= 0.5 ? "var(--warn)" : "var(--bad)"}
+          strokeWidth="8" strokeLinecap="round"
           strokeDasharray={`${c * frac} ${c}`}
           style={{ transition: "stroke-dasharray .6s ease" }}
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <div className="num text-[26px] leading-none font-extrabold">{healthy}/{total}</div>
+        <div className="num text-[19px] leading-none font-semibold">{healthy}/{total}</div>
         <div className="mt-1 text-xs text-[var(--dim)]">{t("账号健康", "Healthy")}</div>
       </div>
     </div>
   );
 }
 
-function ThemeSheet({
-  color,
+function AppearanceSheet({
   mode,
   dark,
-  onColor,
   onMode,
-  onReset,
   onClose,
 }: {
-  color: string;
   mode: ThemeMode;
   dark: boolean;
-  onColor: (hex: string) => void;
   onMode: (m: ThemeMode) => void;
-  onReset: () => void;
   onClose: () => void;
 }) {
-  const [draft, setDraft] = useState(color);
-  const [err, setErr] = useState("");
-  useEffect(() => { setDraft(color); }, [color]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  const applyDraft = (value: string) => {
-    const parsed = parseHex(value);
-    if (!parsed) {
-      setErr(t("色值不对，填如 #ff6482", "Invalid color — try #ff6482"));
-      return;
-    }
-    setErr("");
-    onColor(parsed);
-  };
-  const isPreset = PRESET_COLORS.some((p) => p.hex === color);
   const modes: { id: ThemeMode; zh: string; en: string; icon: string }[] = [
     { id: "auto", zh: "跟随系统", en: "System", icon: "M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm0 0v12" },
     { id: "light", zh: "浅色", en: "Light", icon: "M8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8ZM8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2" },
@@ -888,124 +1026,28 @@ function ThemeSheet({
         type="button"
         aria-label={t("关闭外观设置", "Close appearance settings")}
         onClick={onClose}
-        className="fade-in absolute inset-0 backdrop-blur-[3px]"
+        className="fade-in absolute inset-0"
         style={{ background: "var(--overlay)" }}
       />
       <div
-        className="glass pop-in relative max-h-[92dvh] w-full max-w-md overflow-y-auto p-5"
+        className="card pop-in relative w-full max-w-md p-5"
         role="dialog"
         aria-modal="true"
-        aria-label={t("外观与主题色", "Appearance & theme color")}
+        aria-label={t("外观与明暗模式", "Appearance & mode")}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-xl font-extrabold tracking-tight">{t("外观", "Appearance")}</h2>
+            <h2 className="text-xl font-semibold tracking-tight">{t("外观", "Appearance")}</h2>
             <p className="mt-0.5 text-[13px] text-[var(--dim)]">
-              {t("主题色与明暗，选完立即生效，只存本机", "Theme color & mode — applies instantly, saved on this device")}
+              {t("明暗模式，选完立即生效并自动保存", "Light / dark mode — applies instantly and saves automatically")}
             </p>
           </div>
-          <button type="button" aria-label={t("关闭", "Close")} onClick={onClose} className="glass-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
+          <button type="button" aria-label={t("关闭", "Close")} onClick={onClose} className="btn-gray flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
             <Icon d="M4 4l8 8M12 4l-8 8" size={15} />
           </button>
         </div>
-
-        {/* 实时预览 */}
-        <div className="glass-soft mt-4 flex items-center gap-3 rounded-3xl px-4 py-3" aria-hidden>
-          <span className="h-9 w-9 shrink-0 rounded-full" style={{ background: `linear-gradient(140deg, var(--accent-light), var(--accent) 60%, var(--accent-dark))`, boxShadow: "var(--shadow-accent)" }} />
-          <span className="min-w-0 flex-1">
-            <span className="num block text-lg leading-tight font-extrabold text-[var(--accent)]">10,000</span>
-            <span className="block text-xs text-[var(--dim)]">{dark ? t("深色预览", "Dark preview") : t("浅色预览", "Light preview")}</span>
-          </span>
-          <span className="primary-btn rounded-full px-4 py-2 text-sm font-bold">{t("刷新", "Refresh")}</span>
-        </div>
-
-        <h3 className="mt-5 text-sm font-bold">{t("主题色", "Theme color")}</h3>
-        <div className="mt-2.5 grid grid-cols-5 gap-2.5">
-          {PRESET_COLORS.map((p) => {
-            const selected = color === p.hex;
-            return (
-              <button
-                key={p.hex}
-                type="button"
-                aria-label={t(`主题色 ${p.nameZh} ${p.hex}`, `Theme color ${p.nameEn} ${p.hex}`)}
-                aria-pressed={selected}
-                onClick={() => { setErr(""); onColor(p.hex); }}
-                className="flex flex-col items-center gap-1.5 transition active:scale-95"
-              >
-                <span
-                  className="flex h-12 w-full items-center justify-center rounded-2xl"
-                  style={{
-                    background: `linear-gradient(145deg, ${mix(p.hex, "#ffffff", 0.28)}, ${p.hex} 58%, ${mix(p.hex, "#000000", 0.14)})`,
-                    boxShadow: selected
-                      ? `0 0 0 2px var(--glass-strong), 0 0 0 4.5px ${p.hex}, 0 10px 20px -8px ${rgba(p.hex, 0.7)}`
-                      : `inset 0 1px 0 rgba(255,255,255,.55), 0 8px 16px -10px ${rgba(p.hex, 0.8)}`,
-                    color: onColorFor(p.hex),
-                  }}
-                >
-                  {selected ? <Icon d="M3.4 8.4 6.6 11.4 12.6 4.8" size={19} sw={2.4} /> : null}
-                </span>
-                <span className={`text-xs ${selected ? "font-bold" : "text-[var(--dim)]"}`}>{t(p.nameZh, p.nameEn)}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <h3 className="mt-5 text-sm font-bold">{t("自定义颜色", "Custom color")}</h3>
-        <div className="mt-2.5 flex items-center gap-2.5">
-          <label className="relative shrink-0" aria-label={t("打开取色器", "Open color picker")}>
-            <input
-              type="color"
-              aria-label={t("取色器", "Color picker")}
-              value={color}
-              onChange={(e) => { setErr(""); onColor(e.target.value.toLowerCase()); }}
-              className="color-well block h-12 w-14"
-            />
-            {!isPreset ? (
-              <span
-                aria-hidden
-                className="pointer-events-none absolute inset-0 flex items-center justify-center"
-                style={{ color: onColorFor(color) }}
-              >
-                <Icon d="M3.4 8.4 6.6 11.4 12.6 4.8" size={18} sw={2.4} />
-              </span>
-            ) : null}
-          </label>
-          <input
-            aria-label={t("填写色值", "Enter hex color")}
-            value={draft}
-            onChange={(e) => {
-              const v = e.target.value;
-              setDraft(v);
-              setErr("");
-              if (/^#?[0-9a-fA-F]{6}$/.test(v.trim())) onColor(parseHex(v)!);
-            }}
-            onKeyDown={(e) => { if (e.key === "Enter") applyDraft(draft); }}
-            placeholder="#ff6482"
-            autoComplete="off"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            className="glass-soft num min-w-0 flex-1 rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
-          />
-          <button
-            type="button"
-            aria-label={t("应用自定义色值", "Apply custom color")}
-            onClick={() => applyDraft(draft)}
-            className="primary-btn shrink-0 rounded-full px-4 py-3 text-sm font-bold"
-          >
-            {t("应用", "Apply")}
-          </button>
-        </div>
-        <p className="mt-1.5 text-xs text-[var(--dim)]">
-          {err ? (
-            <span className="font-semibold text-[var(--bad)]">{err}</span>
-          ) : (
-            t("点左边色块打开取色器，或直接填色值如 #ff6482；太浅太深会自动校准到看得清", "Tap the swatch for the picker, or type a hex like #ff6482 — extremes are auto-adjusted for readability")
-          )}
-        </p>
-
-        <h3 className="mt-5 text-sm font-bold">{t("明暗模式", "Mode")}</h3>
-        <div className="glass-soft mt-2.5 flex rounded-full p-1" role="group" aria-label={t("明暗模式", "Mode")}>
+        <h3 className="mt-5 text-sm font-semibold">{t("明暗模式", "Mode")}</h3>
+        <div className="cell mt-2.5 flex rounded-full p-1" role="group" aria-label={t("明暗模式", "Mode")}>
           {modes.map((m) => (
             <button
               key={m.id}
@@ -1013,10 +1055,10 @@ function ThemeSheet({
               aria-label={t(m.zh, m.en)}
               aria-pressed={mode === m.id}
               onClick={() => onMode(m.id)}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-full py-2.5 text-sm font-bold transition active:scale-[.97]"
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-full py-2.5 text-sm font-semibold transition active:scale-[.97]"
               style={
                 mode === m.id
-                  ? { background: "linear-gradient(180deg, var(--accent-light), var(--accent))", color: "var(--on-accent)", boxShadow: "inset 0 1px 0 rgba(255,255,255,.5), var(--shadow-accent)" }
+                  ? { background: "var(--thumb)", color: "var(--text)" }
                   : { color: "var(--dim)" }
               }
             >
@@ -1030,14 +1072,6 @@ function ThemeSheet({
             ? t(`当前跟随系统：${dark ? "深色" : "浅色"}`, `Following system: currently ${dark ? "dark" : "light"}`)
             : t("已固定，不随系统变化", "Fixed — ignores system setting")}
         </p>
-
-        <button
-          type="button"
-          onClick={onReset}
-          className="glass-btn mt-5 w-full rounded-full py-2.5 text-sm font-semibold"
-        >
-          {t("恢复默认（海蓝 · 跟随系统）", "Reset to default (Blue · System)")}
-        </button>
       </div>
     </div>
   );
@@ -1059,6 +1093,7 @@ function CredsModal({
   const [b, setB] = useState(initialBase);
   const [k, setK] = useState(initialKey);
   const [err, setErr] = useState("");
+  const [showKey, setShowKey] = useState(false);
   useEffect(() => {
     if (!onClose) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -1072,9 +1107,9 @@ function CredsModal({
   };
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center p-3 pb-safe sm:items-center">
-      <button type="button" aria-label={t("关闭", "Close")} disabled={!onClose} onClick={onClose} className="fade-in absolute inset-0 backdrop-blur-[3px] disabled:cursor-default" style={{ background: "var(--overlay)" }} />
-      <div className="glass pop-in relative max-h-[92dvh] w-full max-w-md overflow-y-auto p-5" role="dialog" aria-modal="true" aria-label={t("填写面板地址和密码", "Enter panel address and password")}>
-        <h2 className="text-xl font-extrabold tracking-tight">{t("连接 WorkBuddy 面板", "Connect WorkBuddy Panel")}</h2>
+      <button type="button" aria-label={t("关闭", "Close")} disabled={!onClose} onClick={onClose} className="fade-in absolute inset-0 disabled:cursor-default" style={{ background: "var(--overlay)" }} />
+      <div className="card pop-in relative max-h-[92dvh] w-full max-w-md overflow-y-auto p-5" role="dialog" aria-modal="true" aria-label={t("填写面板地址和密码", "Enter panel address and password")}>
+        <h2 className="text-xl font-semibold tracking-tight">{t("连接 WorkBuddy 面板", "Connect WorkBuddy Panel")}</h2>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
           {t("本面板依赖以下项目，本身不运行账号，先部署它再来连接：", "This panel depends on the project below and runs no accounts itself — deploy it first, then connect:")}
         </p>
@@ -1088,13 +1123,13 @@ function CredsModal({
             t("下面填它的地址（一般端口 7863）和 config.json 里的 api_key", "Enter its address (usually port 7863) and the api_key from config.json below"),
           ].map((step, i) => (
             <li key={step} className="flex gap-2">
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[11px] font-bold text-[var(--on-accent)]">{i + 1}</span>
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[11px] font-semibold text-[var(--on-accent)]">{i + 1}</span>
               <span>{step}</span>
             </li>
           ))}
         </ol>
         <p className="mt-2.5 text-xs leading-relaxed text-[var(--dim)]">
-          {t("地址和密码只保存在这台设备浏览器里，不上传；别人打开填他们自己的。", "Address and password stay in this device's browser only — others enter their own.")}
+          {t("地址和密码保存在这个 Space 里（只有你能读），填一次以后不用再填；分享给别人时对方填他们自己的。", "Address and password are saved in this Space (only you can read them) — enter once and never again. Anyone you share with enters their own.")}
         </p>
         {authError ? <p className="mt-2 text-sm font-semibold text-[var(--bad)]">{authError}</p> : null}
         <label className="mt-4 block text-sm font-semibold" htmlFor="wb-base">{t("接口地址", "Panel address")}</label>
@@ -1109,14 +1144,16 @@ function CredsModal({
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          className="glass-soft num mt-1.5 w-full rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
+          className="cell num mt-1.5 w-full rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
+          onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
         />
         <p className="mt-1 text-xs text-[var(--dim)]">{t("Tailscale 地址、局域网地址或域名都行，端口一般 7863；不用带 /panel。", "Tailscale IP, LAN IP or domain all work; port is usually 7863. No /panel suffix needed.")}</p>
         <label className="mt-3 block text-sm font-semibold" htmlFor="wb-key">{t("面板密码", "Panel password")}</label>
+        <div className="relative">
         <input
           id="wb-key"
           aria-label={t("面板密码", "Panel password")}
-          type="password"
+          type={showKey ? "text" : "password"}
           value={k}
           onChange={(e) => setK(e.target.value)}
           placeholder={t("config.json 里的 api_key", "api_key from config.json")}
@@ -1124,15 +1161,19 @@ function CredsModal({
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          className="glass-soft mt-1.5 w-full rounded-2xl px-3.5 py-3 text-base outline-none placeholder:text-[var(--dim)]"
+          className="cell mt-1.5 w-full rounded-2xl px-3.5 py-3 pr-16 text-base outline-none placeholder:text-[var(--dim)]"
           onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
         />
+        <button type="button" aria-label={showKey ? t("隐藏密码", "Hide password") : t("显示密码", "Show password")} onClick={() => setShowKey((v) => !v)} className="absolute top-1/2 right-2 -translate-y-1/3 rounded-full px-2.5 py-1 text-[13px] font-semibold text-[var(--accent)]">
+          {showKey ? t("隐藏", "Hide") : t("显示", "Show")}
+        </button>
+        </div>
         {err ? <p className="mt-2 text-sm font-semibold text-[var(--bad)]">{err}</p> : null}
-        <button type="button" onClick={submit} className="primary-btn mt-4 w-full rounded-full py-3.5 text-base font-bold">
+        <button type="button" onClick={submit} className="btn-primary mt-4 w-full rounded-full py-3 text-[15px] font-semibold">
           {t("保存并连接", "Save & connect")}
         </button>
         {onClose ? (
-          <button type="button" onClick={onClose} className="glass-btn mt-2 w-full rounded-full py-2.5 text-sm font-semibold">{t("取消", "Cancel")}</button>
+          <button type="button" onClick={onClose} className="btn-gray mt-2 w-full rounded-full py-2.5 text-sm font-semibold">{t("取消", "Cancel")}</button>
         ) : null}
         <p className="mt-3 text-center text-xs text-[var(--dim)]">{t("MuTu 利用 Muse app 制作", "Made by MuTu using the Muse app")}</p>
       </div>
@@ -1142,20 +1183,68 @@ function CredsModal({
 
 /* ── 板块 ─────────────────────────────────────────────── */
 
-type RunOp = (op: string, label: string, uid?: string) => void;
+type OpExtra = {
+  code?: string; value?: string; value2?: string; text?: string;
+  flag?: boolean; num?: number; num2?: number; num3?: number; list?: string[];
+  confirm?: string; onData?: (data: unknown) => void;
+};
+type RunOp = (op: string, label: string, uid?: string, extra?: OpExtra) => void;
+type IsPending = (op: string, uid?: string, extra?: OpExtra) => boolean;
 
-function OpBtn({ label, onClick, disabled, primary, ariaLabel }: { label: string; onClick: () => void; disabled?: boolean; primary?: boolean; ariaLabel?: string }) {
+function OpBtn({ label, onClick, disabled, primary, ariaLabel, busy, danger }: { label: string; onClick: () => void; disabled?: boolean; primary?: boolean; ariaLabel?: string; busy?: boolean; danger?: boolean }) {
   return (
     <button
       type="button"
       aria-label={ariaLabel ?? label}
-      disabled={disabled}
+      disabled={disabled || busy}
       onClick={onClick}
-      className={`${primary ? "primary-btn" : "glass-btn"} rounded-full px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap disabled:opacity-50`}
+      className="btn-gray rounded-full px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap disabled:opacity-50"
+      style={danger ? { color: "var(--bad)" } : primary ? { color: "var(--accent)" } : undefined}
     >
-      {label}
+      {busy ? t("执行中…", "Running…") : label}
     </button>
   );
+}
+
+function Seg<T extends number>({ value, options, onPick, ariaLabel }: { value: T; options: { v: T; label: string }[]; onPick: (v: T) => void; ariaLabel: string }) {
+  return (
+    <div className="cell inline-flex rounded-full p-0.5" role="group" aria-label={ariaLabel}>
+      {options.map((o) => (
+        <button
+          key={o.v}
+          type="button"
+          aria-label={o.label}
+          aria-pressed={value === o.v}
+          onClick={() => onPick(o.v)}
+          className="rounded-full px-3 py-1 text-[13px] font-medium transition active:scale-95"
+          style={value === o.v ? { background: "var(--thumb)", color: "var(--text)" } : { color: "var(--dim)" }}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* 板块错误边界：单个板块渲染出错只挂这一块，不整页白屏；
+   key 随板块变化，切走再回来自动重试。 */
+class SectionBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed) {
+      return (
+        <div className="card p-5 text-center">
+          <p className="text-sm font-semibold text-[var(--bad)]">
+            {t("这一块显示出错，点刷新重试，其余板块不受影响", "This section failed to display — tap Refresh; other sections are unaffected")}
+          </p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 function SectionBody({
@@ -1164,7 +1253,12 @@ function SectionBody({
   accounts,
   loading,
   runOp,
-  opPending,
+  isPending,
+  usageHours,
+  pickUsageHours,
+  balhistDays,
+  pickBalhistDays,
+  fetchExtra,
   sectionErrors,
 }: {
   section: string;
@@ -1172,7 +1266,12 @@ function SectionBody({
   accounts: Any[];
   loading: boolean;
   runOp: RunOp;
-  opPending: boolean;
+  isPending: IsPending;
+  usageHours: number;
+  pickUsageHours: (h: number) => void;
+  balhistDays: number;
+  pickBalhistDays: (d: number) => void;
+  fetchExtra: (names: string[]) => Promise<void>;
   sectionErrors: Record<string, string>;
 }) {
   if (loading && !S.overview) {
@@ -1187,47 +1286,60 @@ function SectionBody({
   }
   const errKey: Record<string, string> = { accounts: "overview", service: "update" };
   const err = sectionErrors[errKey[section] ?? section];
-  const errNote = err ? <p className="mb-2 text-sm font-semibold text-[var(--bad)]">{t(`这一块拉取失败：${err}，点刷新重试`, `Failed to load this section: ${err} — tap Refresh to retry`)}</p> : null;
+  const errNote = err ? <p className="mb-2 text-sm font-semibold text-[var(--bad)]">{t("这一块没拉到，点刷新重试，其余板块不受影响", "This section failed to load — tap Refresh; other sections are unaffected")}</p> : null;
   switch (section) {
     case "accounts":
-      return <AccountsSection S={S} accounts={accounts} runOp={runOp} opPending={opPending} errNote={errNote} />;
+      return <AccountsSection S={S} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} />;
     case "usage":
-      return <UsageSection usage={S.usage} errNote={errNote} />;
+      return <UsageSection S={S} errNote={errNote} usageHours={usageHours} pickUsageHours={pickUsageHours} runOp={runOp} isPending={isPending} />;
     case "packages":
       return <PackagesSection packages={S.packages} errNote={errNote} />;
     case "balhist":
-      return <BalhistSection balhist={S.balhist} errNote={errNote} />;
+      return <BalhistSection balhist={S.balhist} errNote={errNote} days={balhistDays} pickDays={pickBalhistDays} />;
     case "tasks":
-      return <TasksSection tasks={S.tasks} runOp={runOp} opPending={opPending} errNote={errNote} />;
+      return <TasksSection S={S} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
     case "models":
-      return <ModelsSection models={S.models} errNote={errNote} />;
+      return <ModelsSection S={S} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
     case "modelRules":
-      return <ModelRulesSection data={S.modelRules} accounts={accounts} errNote={errNote} />;
+      return <ModelRulesSection data={S.modelRules} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} />;
     case "modelLimits":
-      return <ModelLimitsSection data={S.modelLimits} errNote={errNote} />;
+      return <ModelLimitsSection data={S.modelLimits} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
     case "quotascan":
-      return <QuotascanSection data={S.quotascan} runOp={runOp} opPending={opPending} errNote={errNote} />;
+      return <QuotascanSection data={S.quotascan} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} />;
     case "proxies":
-      return <ProxiesSection data={S.proxies} runOp={runOp} opPending={opPending} errNote={errNote} />;
+      return <ProxiesSection data={S.proxies} accounts={accounts} runOp={runOp} isPending={isPending} errNote={errNote} />;
     case "logs":
-      return <LogsSection data={S.logs} errNote={errNote} />;
+      return <LogsSection S={S} runOp={runOp} isPending={isPending} errNote={errNote} fetchExtra={fetchExtra} />;
     case "service":
-      return <ServiceSection S={S} runOp={runOp} opPending={opPending} />;
+      return <ServiceSection S={S} runOp={runOp} isPending={isPending} fetchExtra={fetchExtra} />;
     default:
       return null;
   }
 }
 
 function accountState(a: Any): { label: string; tone: "ok" | "warn" | "bad" | "dim" } {
-  if (a.disabled) return { label: t("已禁用", "Disabled"), tone: "dim" };
-  if (a.cooling) return { label: t("冷却中", "Cooling down"), tone: "warn" };
+  if (a.disabled) return { label: t("已禁用", "Disabled"), tone: "bad" };
+  if (a.cooling) return { label: t(`冷却中${num(a.cool_remaining_sec) > 0 ? ` ${fmtDur(a.cool_remaining_sec)}` : ""}`, "Cooling down"), tone: "warn" };
+  if (a.paused) return { label: t("已暂停选号", "Paused"), tone: "dim" };
   if (a.auth_state && a.auth_state !== "ok") return { label: String(a.auth_state), tone: "bad" };
   if (num(a.consecutive_fails) > 0) return { label: t(`连败 ${num(a.consecutive_fails)}`, `${num(a.consecutive_fails)} fails in a row`), tone: "warn" };
   return { label: t("健康", "Healthy"), tone: "ok" };
 }
 
-function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; accounts: Any[]; runOp: RunOp; opPending: boolean; errNote: ReactNode }) {
+function AccountsSection({ S, accounts, runOp, isPending, errNote }: { S: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode }) {
   const ov = S.overview;
+  const [editUid, setEditUid] = useState<string | null>(null);
+  const [remark, setRemark] = useState("");
+  const [group, setGroup] = useState("");
+  const bulk: [string, string, boolean?][] = [
+    ["checkinAll", t("全部签到", "Check in all"), true],
+    ["balanceAll", t("刷新余额", "Refresh balances")],
+    ["activityAll", t("活跃上报", "Activity ping")],
+    ["travelAll", t("旅行巡检", "Travel check")],
+    ["keepaliveAll", t("全部保活", "Keepalive all")],
+    ["reloadAccounts", t("重载账号", "Reload accounts")],
+    ["restrictionRelease", t("释放风控连坐", "Release restriction")],
+  ];
   return (
     <Card
       title={t("账号池", "Accounts")}
@@ -1236,11 +1348,9 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
     >
       {errNote}
       <div className="mb-3 flex flex-wrap gap-2">
-        <OpBtn label={t("全部签到", "Check in all")} primary disabled={opPending} onClick={() => runOp("checkinAll", t("全部签到", "Check in all"))} />
-        <OpBtn label={t("刷新余额", "Refresh balances")} disabled={opPending} onClick={() => runOp("balanceAll", t("刷新余额", "Refresh balances"))} />
-        <OpBtn label={t("活跃上报", "Activity ping")} disabled={opPending} onClick={() => runOp("activityAll", t("活跃上报", "Activity ping"))} />
-        <OpBtn label={t("旅行巡检", "Travel check")} disabled={opPending} onClick={() => runOp("travelAll", t("旅行巡检", "Travel check"))} />
-        <OpBtn label={t("全部保活", "Keepalive all")} disabled={opPending} onClick={() => runOp("keepaliveAll", t("全部保活", "Keepalive all"))} />
+        {bulk.map(([opName, label, primary]) => (
+          <OpBtn key={opName} label={label} primary={primary} busy={isPending(opName)} onClick={() => runOp(opName, label)} />
+        ))}
       </div>
       {accounts.length === 0 ? (
         <Empty text={t("暂无账号数据，点刷新拉取", "No account data yet — tap Refresh")} />
@@ -1249,16 +1359,34 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
           {accounts.map((a, i) => {
             const st = accountState(a);
             const pct = num(a.credits_total) > 0 ? (num(a.credits) / num(a.credits_total)) * 100 : 0;
+            const personal = !a.enterprise && !a.api_key;
+            const frozen = !!a.disabled || !!a.cooling;
+            const name = a.remark || a.nickname || a.uid;
+            const btn = (opName: string, label: string, extra?: OpExtra, opts?: { primary?: boolean; danger?: boolean }) => (
+              <OpBtn
+                key={opName + label}
+                label={label}
+                primary={opts?.primary}
+                danger={opts?.danger}
+                ariaLabel={t(`${name} ${label}`, `${label} ${name}`)}
+                busy={isPending(opName, a.uid, extra)}
+                onClick={() => runOp(opName, t(`${name} ${label}`, `${label} ${name}`), a.uid, extra)}
+              />
+            );
             return (
-              <div key={a.uid ?? i} className="glass-soft rounded-3xl p-3.5">
+              <div key={a.uid ?? i} className="cell rounded-2xl p-3.5">
                 <div className="flex items-center gap-2">
                   <span className="h-3 w-3 shrink-0 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
-                  <span className="min-w-0 flex-1 truncate font-bold">{a.nickname ?? a.uid}</span>
-                  {a.realm ? <Chip tone="blue">{a.realm === "cn" ? t("国内", "CN") : String(a.realm)}</Chip> : null}
-                  <Chip tone={st.tone}>● {st.label}</Chip>
+                  <span className="min-w-0 flex-1 truncate font-semibold">{name}</span>
+                  {a.group ? <Chip tone="dim">{String(a.group)}</Chip> : null}
+                  {a.realm ? <Chip tone="blue">{a.realm === "cn" ? t("国内", "CN") : a.realm === "global" ? t("国际", "Global") : String(a.realm)}</Chip> : null}
+                  {a.enterprise ? <Chip tone="dim">{t("企业版", "Enterprise")}</Chip> : null}
+                  {a.api_key ? <Chip tone="dim">API Key</Chip> : null}
+                  <span className="shrink-0 text-[13px] font-semibold" style={{ color: st.tone === "ok" ? "var(--ok)" : st.tone === "warn" ? "var(--warn)" : st.tone === "bad" ? "var(--bad)" : "var(--dim)" }}>● {st.label}</span>
                 </div>
+                {a.remark && a.nickname ? <div className="mt-0.5 truncate text-xs text-[var(--dim)]">{a.nickname} · {String(a.uid).slice(0, 8)}</div> : null}
                 <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="num text-[34px] leading-none font-extrabold">{fmt(a.credits)}</span>
+                  <span className="num text-[25px] leading-none font-semibold">{fmt(a.credits)}</span>
                   <span className="num text-sm text-[var(--dim)]">/ {fmt(a.credits_total)} {t("积分", "credits")}</span>
                   {num(a.credits_expiring) > 0 ? (
                     <span className="ml-auto">
@@ -1270,23 +1398,55 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
                   <Bar value={pct} max={100} color={ACC_COLORS[i % ACC_COLORS.length]!} />
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  <Chip tone={a.checkin_done ? "ok" : "warn"}>{a.checkin_done ? t("✓ 今日已签到", "✓ Checked in today") : t("今日未签到", "Not checked in")}</Chip>
+                  {personal ? (
+                    <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap" style={{ color: a.checkin_done ? "var(--ok)" : "var(--warn)" }}>{a.checkin_done ? t("✓ 今日已签到", "✓ Checked in today") : t("今日未签到", "Not checked in")}</span>
+                  ) : null}
                   <Chip tone="dim">{t("今日已耗", "Spent today")} <span className="num">{fmt1(a.daily_credit_spent)}</span></Chip>
                   <Chip tone="dim">{t("令牌到期", "Token expires")} {fmtDay(a.access_expires)}</Chip>
                   {a.token_usage ? <Chip tone="dim">{t("请求", "Requests")} <span className="num">{fmt(a.token_usage.request_count)}</span> · {fmtK(a.token_usage.total_tokens)} tokens</Chip> : null}
                   {a.token_usage?.last_model ? <Chip tone="dim">{String(a.token_usage.last_model)}</Chip> : null}
                   {num(a.in_flight) > 0 ? <Chip tone="blue">{t("在途", "In flight")} {num(a.in_flight)}/{num(a.in_flight_max)}</Chip> : null}
+                  {a.disabled_reason ? <Chip tone="bad">{String(a.disabled_reason)}</Chip> : null}
+                  {Array.isArray(a.rate_limited_models) && a.rate_limited_models.length ? (
+                    <Chip tone="warn">{t("模型限流", "Model limited")} {a.rate_limited_models.map((m: Any) => m.model).join(", ")}</Chip>
+                  ) : null}
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-2">
-                  <OpBtn label={t("签到", "Check in")} ariaLabel={t(`${a.nickname} 签到`, `Check in ${a.nickname}`)} disabled={opPending} onClick={() => runOp("checkin", t(`${a.nickname} 签到`, `Check in ${a.nickname}`), a.uid)} />
-                  <OpBtn label={t("刷新余额", "Refresh balance")} ariaLabel={t(`${a.nickname} 刷新余额`, `Refresh balance ${a.nickname}`)} disabled={opPending} onClick={() => runOp("balance", t(`${a.nickname} 刷新余额`, `Refresh balance ${a.nickname}`), a.uid)} />
-                  {a.disabled ? (
-                    <OpBtn label={t("恢复", "Resume")} ariaLabel={t(`${a.nickname} 恢复`, `Resume ${a.nickname}`)} disabled={opPending} onClick={() => runOp("resume", t(`${a.nickname} 恢复`, `Resume ${a.nickname}`), a.uid)} />
-                  ) : (
-                    <OpBtn label={t("暂停", "Pause")} ariaLabel={t(`${a.nickname} 暂停`, `Pause ${a.nickname}`)} disabled={opPending} onClick={() => runOp("pause", t(`${a.nickname} 暂停`, `Pause ${a.nickname}`), a.uid)} />
-                  )}
-                  {st.tone === "bad" ? <OpBtn label={t("复活", "Revive")} ariaLabel={t(`${a.nickname} 复活`, `Revive ${a.nickname}`)} disabled={opPending} onClick={() => runOp("revive", t(`${a.nickname} 复活`, `Revive ${a.nickname}`), a.uid)} /> : null}
+                  {personal ? btn("checkin", a.checkin_done ? t("已签", "Checked in") : t("签到", "Check in")) : null}
+                  {btn("balance", a.enterprise ? t("额度", "Quota") : t("刷新余额", "Refresh balance"))}
+                  {personal ? btn("travel", t("旅行", "Travel")) : null}
+                  {frozen ? btn("probeBan", t("探活", "Probe")) : null}
+                  {a.cooling ? btn("clearCooldown", t("解冷却", "Clear cooldown")) : null}
+                  {frozen
+                    ? btn("revive", t("解冻", "Revive"), undefined, { primary: true })
+                    : a.paused
+                      ? btn("resume", t("恢复选号", "Resume"), undefined, { primary: true })
+                      : btn("pause", t("暂停选号", "Pause"))}
+                  {!a.disabled
+                    ? btn("disable", t("禁用", "Disable"), { confirm: t("禁用后该账号不再参与选号，保号任务默认也跳过，需手动解冻恢复。只是临时让位请用「暂停选号」。确认禁用？", "A disabled account leaves rotation and keepalive tasks until manually revived. Use Pause for a temporary break. Disable anyway?") })
+                    : null}
+                  <OpBtn
+                    label={t("备注/分组", "Remark/Group")}
+                    ariaLabel={t(`${name} 备注分组`, `Remark and group ${name}`)}
+                    onClick={() => {
+                      if (editUid === a.uid) setEditUid(null);
+                      else { setEditUid(a.uid); setRemark(a.remark ?? ""); setGroup(a.group ?? ""); }
+                    }}
+                  />
+                  {btn("remove", t("移除", "Remove"), { confirm: t("移除账号将删除池状态与凭证文件，且不可恢复。确认移除？", "Removing deletes the pool state and credential file irreversibly. Remove anyway?") }, { danger: true })}
                 </div>
+                {editUid === a.uid ? (
+                  <div className="mt-2.5 flex flex-col gap-2">
+                    <div className="flex gap-2">
+                      <input aria-label={t("备注", "Remark")} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder={t("备注（空=清除）", "Remark (empty clears)")} className="min-w-0 flex-1 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+                      <OpBtn label={t("保存备注", "Save remark")} primary busy={isPending("remark", a.uid, { value: remark })} onClick={() => runOp("remark", t(`${name} 保存备注`, `Save remark ${name}`), a.uid, { value: remark })} />
+                    </div>
+                    <div className="flex gap-2">
+                      <input aria-label={t("分组", "Group")} value={group} onChange={(e) => setGroup(e.target.value)} placeholder={t("分组（空=取消分组）", "Group (empty clears)")} className="min-w-0 flex-1 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+                      <OpBtn label={t("保存分组", "Save group")} primary busy={isPending("group", a.uid, { value: group })} onClick={() => runOp("group", t(`${name} 保存分组`, `Save group ${name}`), a.uid, { value: group })} />
+                    </div>
+                  </div>
+                ) : null}
               </div>
             );
           })}
@@ -1296,32 +1456,52 @@ function AccountsSection({ S, accounts, runOp, opPending, errNote }: { S: Any; a
   );
 }
 
-function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
-  const t = usage?.totals ?? {};
+function UsageSection({ S, errNote, usageHours, pickUsageHours, runOp, isPending }: { S: Any; errNote: ReactNode; usageHours: number; pickUsageHours: (h: number) => void; runOp: RunOp; isPending: IsPending }) {
+  const usage = S.usage;
+  const tot = usage?.totals ?? {};
   const byModel: Any[] = Array.isArray(usage?.by_model) ? [...usage.by_model].sort((x, y) => num(y.credits) - num(x.credits)) : [];
   const byAccount: Any[] = Array.isArray(usage?.by_account) ? usage.by_account : [];
   const series: Any[] = Array.isArray(usage?.series) ? usage.series : [];
   const maxCredits = Math.max(1, ...byModel.map((m) => num(m.credits)));
   const maxReq = Math.max(1, ...series.map((s) => num(s.requests)));
+  const rangeLabel = usageHours <= 24 ? t("近 24 小时", "Last 24 hours") : usageHours <= 72 ? t("近 3 天", "Last 3 days") : usageHours <= 168 ? t("近 7 天", "Last 7 days") : t("近 30 天", "Last 30 days");
+  const cacheRows: Any[] = Array.isArray(S.cacheStats?.data) ? S.cacheStats.data : Array.isArray(S.cacheStats?.data?.models) ? S.cacheStats.data.models : [];
   return (
     <>
-      <Card title={t("用量", "Usage")} sub={usage?.since ? t(`近 7 天 · 自 ${fmtDate(usage.since)}`, `Last 7 days · since ${fmtDate(usage.since)}`) : t("近 7 天", "Last 7 days")}>
+      <Card
+        title={t("用量", "Usage")}
+        sub={usage?.since ? `${rangeLabel} · ${t("自", "since")} ${fmtDate(usage.since)}` : rangeLabel}
+        right={<OpBtn label={t("立即落盘", "Save now")} busy={isPending("usageSave")} onClick={() => runOp("usageSave", t("用量落盘", "Save usage"))} />}
+      >
         {errNote}
+        <div className="mb-3">
+          <Seg
+            ariaLabel={t("用量时间范围", "Usage range")}
+            value={usageHours}
+            onPick={pickUsageHours}
+            options={[
+              { v: 24, label: t("24 小时", "24h") },
+              { v: 72, label: t("3 天", "3d") },
+              { v: 168, label: t("7 天", "7d") },
+              { v: 720, label: t("30 天", "30d") },
+            ]}
+          />
+        </div>
         {!usage ? (
           <Empty text={t("暂无用量数据", "No usage data yet")} />
         ) : (
           <>
             <div className="grid grid-cols-3 gap-2 text-center">
               {[
-                [t("请求", "Requests"), fmt(t.requests)],
-                [t("错误", "Errors"), fmt(t.errors)],
-                [t("积分消耗", "Credits used"), fmt1(t.credits)],
-                [t("总 Tokens", "Total tokens"), fmtK(t.total_tokens)],
-                [t("缓存命中", "Cache hit"), `${fmt1(t.cache_hit_rate)}%`],
-                [t("平均延迟", "Avg latency"), `${fmt1(num(t.avg_latency_ms) / 1000)}s`],
+                [t("请求", "Requests"), fmt(tot.requests)],
+                [t("错误", "Errors"), fmt(tot.errors)],
+                [t("积分消耗", "Credits used"), fmt1(tot.credits)],
+                [t("总 Tokens", "Total tokens"), fmtK(tot.total_tokens)],
+                [t("缓存命中", "Cache hit"), `${fmt1(tot.cache_hit_rate)}%`],
+                [t("平均延迟", "Avg latency"), `${fmt1(num(tot.avg_latency_ms) / 1000)}s`],
               ].map(([k, v]) => (
-                <div key={k} className="glass-soft rounded-3xl px-1 py-3">
-                  <div className="num text-lg font-extrabold">{v}</div>
+                <div key={k} className="cell rounded-2xl px-1 py-3">
+                  <div className="num text-lg font-semibold">{v}</div>
                   <div className="mt-0.5 text-xs text-[var(--dim)]">{k}</div>
                 </div>
               ))}
@@ -1334,7 +1514,7 @@ function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
                     <div
                       key={i}
                       className="min-w-[3px] flex-1 rounded-t"
-                      style={{ height: `${Math.max(4, (num(s.requests) / maxReq) * 100)}%`, background: num(s.errors) > num(s.requests) / 2 ? "var(--bad)" : "linear-gradient(180deg, var(--accent-light), var(--accent))" }}
+                      style={{ height: `${Math.max(4, (num(s.requests) / maxReq) * 100)}%`, background: num(s.errors) > num(s.requests) / 2 ? "var(--bad)" : "var(--accent)" }}
                       title={t(`${s.t} 请求 ${num(s.requests)} 错误 ${num(s.errors)}`, `${s.t} · ${num(s.requests)} requests · ${num(s.errors)} errors`)}
                     />
                   ))}
@@ -1352,7 +1532,7 @@ function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
                 <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
                 <span className="min-w-0 flex-1 truncate font-semibold">{a.extra ?? a.key}</span>
                 <span className="num text-[var(--dim)]">{fmt(a.requests)} {t("请求", "req")} · {fmtK(a.total_tokens)} tok</span>
-                <span className="num w-16 text-right font-bold">{fmt1(a.credits)} {t("分", "cr")}</span>
+                <span className="num w-16 text-right font-semibold">{fmt1(a.credits)} {t("分", "cr")}</span>
               </div>
             ))}
           </div>
@@ -1366,9 +1546,24 @@ function UsageSection({ usage, errNote }: { usage: Any; errNote: ReactNode }) {
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
                   <span className="min-w-0 flex-1 truncate font-semibold">{m.key}</span>
                   <span className="num text-xs text-[var(--dim)]">{fmt(m.requests)} {t("请求", "req")} · {fmtK(m.total_tokens)} tok · {t("缓存", "cache")} {fmt1(m.cache_hit_rate)}%</span>
-                  <span className="num w-16 text-right font-bold">{fmt1(m.credits)} {t("分", "cr")}</span>
+                  <span className="num w-16 text-right font-semibold">{fmt1(m.credits)} {t("分", "cr")}</span>
                 </div>
                 <div className="mt-1"><Bar value={num(m.credits)} max={maxCredits} color={ACC_COLORS[i % ACC_COLORS.length]!} /></div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
+      {cacheRows.length ? (
+        <Card title={t("模型缓存统计", "Model cache stats")} sub={t("缓存存活样本与建议 TTL", "Cache lifetime samples & suggested TTL")}>
+          <div className="flex flex-col gap-1.5 text-sm">
+            {cacheRows.slice(0, 12).map((r: Any, i: number) => (
+              <div key={r.model ?? i} className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate font-semibold">{r.model ?? r.name ?? `—`}</span>
+                <span className="num text-xs text-[var(--dim)]">
+                  {r.samples !== undefined ? `${t("样本", "samples")} ${fmt(r.samples)} · ` : ""}
+                  {r.suggested_ttl_sec !== undefined ? `TTL ${fmt(r.suggested_ttl_sec)}s` : r.ttl_sec !== undefined ? `TTL ${fmt(r.ttl_sec)}s` : ""}
+                </span>
               </div>
             ))}
           </div>
@@ -1388,11 +1583,11 @@ function PackagesSection({ packages, errNote }: { packages: Any; errNote: ReactN
       ) : (
         <div className="flex flex-col gap-3">
           {accs.map((a, i) => (
-            <div key={a.uid ?? i} className="glass-soft rounded-3xl p-3.5">
+            <div key={a.uid ?? i} className="cell rounded-2xl p-3.5">
               <div className="flex items-baseline gap-2">
                 <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
-                <span className="flex-1 truncate font-bold">{a.nickname}</span>
-                <span className="num font-extrabold">{fmt(a.remain)}</span>
+                <span className="flex-1 truncate font-semibold">{a.nickname}</span>
+                <span className="num font-semibold">{fmt(a.remain)}</span>
                 <span className="num text-sm text-[var(--dim)]">/ {fmt(a.size)}</span>
               </div>
               <div className="mt-2 flex flex-col gap-2">
@@ -1421,10 +1616,25 @@ function PackagesSection({ packages, errNote }: { packages: Any; errNote: ReactN
   );
 }
 
-function BalhistSection({ balhist, errNote }: { balhist: Any; errNote: ReactNode }) {
+function BalhistSection({ balhist, errNote, days, pickDays }: { balhist: Any; errNote: ReactNode; days: number; pickDays: (d: number) => void }) {
   const series: Any[] = Array.isArray(balhist?.series) ? balhist.series : [];
   return (
-    <Card title={t("余额趋势", "Balance Trend")} sub={t("近 7 天 · 每账号一条线", "Last 7 days · one line per account")}>
+    <Card
+      title={t("余额趋势", "Balance Trend")}
+      sub={t(`近 ${days} 天 · 每账号一条线`, `Last ${days} days · one line per account`)}
+      right={
+        <Seg
+          ariaLabel={t("余额趋势天数", "Balance trend days")}
+          value={days}
+          onPick={pickDays}
+          options={[
+            { v: 7, label: t("7 天", "7d") },
+            { v: 14, label: t("14 天", "14d") },
+            { v: 30, label: t("30 天", "30d") },
+          ]}
+        />
+      }
+    >
       {errNote}
       {series.length === 0 ? (
         <Empty text={t("暂无余额历史", "No balance history yet")} />
@@ -1434,11 +1644,12 @@ function BalhistSection({ balhist, errNote }: { balhist: Any; errNote: ReactNode
             const vals = (Array.isArray(s.points) ? s.points : []).map((p: Any) => num(p.c));
             const daily: Any[] = Array.isArray(s.daily) ? s.daily : [];
             return (
-              <div key={s.uid ?? i} className="glass-soft rounded-3xl p-3.5">
+              <div key={s.uid ?? i} className="cell rounded-2xl p-3.5">
                 <div className="flex items-baseline gap-2">
                   <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
-                  <span className="flex-1 truncate font-bold">{s.name}</span>
-                  <span className="num text-lg font-extrabold">{fmt(s.current)}</span>
+                  <span className="flex-1 truncate font-semibold">{s.name}</span>
+                  {s.realm ? <Chip tone="blue">{s.realm === "cn" ? t("国内", "CN") : t("国际", "Global")}</Chip> : null}
+                  <span className="num text-lg font-semibold">{fmt(s.current)}</span>
                   <span className="num text-sm font-semibold" style={{ color: num(s.change) < 0 ? "var(--bad)" : "var(--ok)" }}>{signed(num(s.change))}</span>
                 </div>
                 <WaveChart values={vals} height={64} color={ACC_COLORS[i % ACC_COLORS.length]!} />
@@ -1457,73 +1668,198 @@ function BalhistSection({ balhist, errNote }: { balhist: Any; errNote: ReactNode
   );
 }
 
-function TasksSection({ tasks, runOp, opPending, errNote }: { tasks: Any; runOp: RunOp; opPending: boolean; errNote: ReactNode }) {
+function TasksSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; runOp: RunOp; isPending: IsPending; errNote: ReactNode; fetchExtra: (names: string[]) => Promise<void> }) {
+  const tasks = S.tasks;
   const accs: Any[] = Array.isArray(tasks?.accounts) ? tasks.accounts : [];
+  const queue = S.tasksQueue;
+  const campaign = S.campaign;
+  const campAccs: Any[] = Array.isArray(campaign?.accounts) ? campaign.accounts : [];
+  const readyUids = campAccs.filter((a) => Array.isArray(a.ready) && a.ready.length).map((a) => String(a.uid));
+  const voucherAccs: Any[] = Array.isArray(S.vouchers?.accounts) ? S.vouchers.accounts : [];
+  const [conc, setConc] = useState(1);
   return (
-    <Card
-      title={t("任务中心", "Tasks")}
-      sub={tasks?.age_sec !== undefined ? t(`数据 ${fmtDur(tasks.age_sec)}前${tasks.refreshing ? " · 后台刷新中" : ""}`, `Data from ${fmtDur(tasks.age_sec)} ago${tasks.refreshing ? " · refreshing in background" : ""}`) : t("成长任务与奖励", "Growth tasks & rewards")}
-      right={<OpBtn label={t("扫描待办", "Scan pending")} disabled={opPending} onClick={() => runOp("tasksScanAll", t("扫描待办", "Scan pending"))} />}
-    >
-      {errNote}
-      {accs.length === 0 ? (
-        <Empty text={t("暂无任务数据", "No task data yet")} />
-      ) : (
-        <div className="flex flex-col gap-3">
-          {accs.map((a, i) => (
-            <div key={a.uid ?? i} className="glass-soft rounded-3xl p-3.5">
-              <div className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
-                <span className="flex-1 truncate font-bold">{a.nickname}</span>
-                {num(a.claimable) > 0 ? <Chip tone="ok">{t("可领", "Claimable")} {num(a.claimable)}</Chip> : null}
-                {num(a.pending) > 0 ? <Chip tone="warn">{t("待办", "Pending")} {num(a.pending)}</Chip> : null}
-                <Chip tone="dim">{t("已领", "Claimed")} {num(a.claimed)}</Chip>
-              </div>
-              <div className="mt-2 flex flex-col gap-1.5">
-                {(Array.isArray(a.tasks) ? a.tasks : []).map((t: Any, j: number) => (
-                  <div key={t.task_code ?? j} className="flex items-center gap-2 text-sm">
-                    <span className="min-w-0 flex-1 truncate" title={t.task_desc ?? t.description ?? ""}>{t.title ?? t.task_code}</span>
-                    {num(t.credit) > 0 ? <span className="num text-xs font-semibold text-[var(--warn)]">+{fmt(t.credit)} {t("分", "cr")}</span> : null}
-                    <Chip tone={t.claimed || t.accept_status === "claimed" ? "ok" : t.accept_status === "accepted" ? "blue" : "dim"}>
-                      {t.claimed || t.accept_status === "claimed" ? t("已领取", "Claimed") : t.accept_status === "accepted" ? t(`进行中 ${num(t.current)}/${num(t.target)}`, `In progress ${num(t.current)}/${num(t.target)}`) : t("未接取", "Not accepted")}
-                    </Chip>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-2.5 flex gap-2">
-                <OpBtn label={t("一键接取", "Accept all")} ariaLabel={t(`${a.nickname} 一键接取`, `Accept all for ${a.nickname}`)} disabled={opPending} onClick={() => runOp("tasksAcceptAll", t(`${a.nickname} 一键接取`, `Accept all for ${a.nickname}`), a.uid)} />
-                <OpBtn label={t("一键自动", "Auto all")} ariaLabel={t(`${a.nickname} 一键自动`, `Auto all for ${a.nickname}`)} primary disabled={opPending} onClick={() => runOp("tasksAutoAll", t(`${a.nickname} 一键自动`, `Auto all for ${a.nickname}`), a.uid)} />
-              </div>
-            </div>
-          ))}
+    <>
+      <Card
+        title={t("任务中心", "Tasks")}
+        sub={tasks?.age_sec !== undefined ? t(`数据 ${fmtDur(tasks.age_sec)}前${tasks.refreshing ? " · 后台刷新中" : ""}`, `Data from ${fmtDur(tasks.age_sec)} ago${tasks.refreshing ? " · refreshing in background" : ""}`) : t("成长任务与奖励", "Growth tasks & rewards")}
+        right={
+          <div className="flex shrink-0 gap-2">
+            <OpBtn label={t("扫描待办", "Scan pending")} busy={isPending("tasksScanAll")} onClick={() => runOp("tasksScanAll", t("扫描待办", "Scan pending"))} />
+            <OpBtn
+              label={t("执行全部待办", "Run all pending")}
+              primary
+              busy={isPending("tasksRunQueue", undefined, { num: conc })}
+              onClick={() =>
+                runOp("tasksRunQueue", t("执行全部待办", "Run all pending"), undefined, {
+                  num: conc,
+                  confirm: t(`扫描全部账号待办并排队执行（账号并发 ${conc}，账号内串行）。含真实对话的任务耗时较长，确认继续？`, `Scan all accounts and queue pending tasks (concurrency ${conc}). Some tasks run real chats and take a while. Continue?`),
+                })
+              }
+            />
+          </div>
+        }
+      >
+        {errNote}
+        <div className="mb-3 flex items-center gap-2 text-sm">
+          <span className="text-[var(--dim)]">{t("队列并发", "Queue concurrency")}</span>
+          <Seg ariaLabel={t("队列并发", "Queue concurrency")} value={conc} onPick={setConc} options={[1, 2, 3, 4].map((v) => ({ v, label: String(v) }))} />
+          {queue?.running ? <Chip tone="blue">{t("队列执行中", "Queue running")}</Chip> : null}
         </div>
-      )}
-    </Card>
+        {Array.isArray(queue?.items) && queue.items.length ? (
+          <div className="mb-3 flex flex-col gap-1 text-[13px]">
+            {queue.items.slice(0, 20).map((it: Any, i: number) => (
+              <div key={i} className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate">{it.nickname} · {it.title ?? it.code}</span>
+                <span className="shrink-0 font-semibold" style={{ color: it.status === "done" ? "var(--ok)" : it.status === "error" ? "var(--bad)" : it.status === "running" ? "var(--accent)" : "var(--dim)" }}>{String(it.status)}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {accs.length === 0 ? (
+          <Empty text={t("暂无任务数据", "No task data yet")} />
+        ) : (
+          <div className="flex flex-col gap-3">
+            {accs.map((a, i) => (
+              <div key={a.uid ?? i} className="cell rounded-2xl p-3.5">
+                <div className="flex items-center gap-2">
+                  <span className="h-3 w-3 rounded-[4px]" style={{ background: ACC_COLORS[i % ACC_COLORS.length] }} />
+                  <span className="flex-1 truncate font-semibold">{a.nickname}</span>
+                  {num(a.claimable) > 0 ? <Chip tone="ok">{t("可领", "Claimable")} {num(a.claimable)}</Chip> : null}
+                  {num(a.pending) > 0 ? <Chip tone="warn">{t("待办", "Pending")} {num(a.pending)}</Chip> : null}
+                  <Chip tone="dim">{t("已领", "Claimed")} {num(a.claimed)}</Chip>
+                </div>
+                {a.error ? <p className="mt-1.5 text-[13px] font-semibold text-[var(--bad)]">{String(a.error)}</p> : null}
+                <div className="mt-2 flex flex-col gap-1.5">
+                  {(Array.isArray(a.tasks) ? a.tasks : []).map((task: Any, j: number) => {
+                    const code = String(task.task_code ?? task.code ?? "");
+                    const claimed = task.claimed || task.accept_status === "claimed";
+                    const accepted = task.accept_status === "accepted";
+                    return (
+                      <div key={code || j} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                        <span className="min-w-0 flex-1 truncate" title={task.task_desc ?? task.description ?? ""}>{task.title ?? code}</span>
+                        {num(task.credit) > 0 ? <span className="num text-xs font-semibold text-[var(--warn)]">+{fmt(task.credit)} {t("分", "cr")}</span> : null}
+                        <Chip tone={claimed ? "ok" : task.claimable ? "warn" : accepted ? "blue" : "dim"}>
+                          {claimed ? t("已领取", "Claimed") : task.claimable ? t("可领取", "Claimable") : accepted ? t(`进行中 ${num(task.current)}/${num(task.target)}`, `In progress ${num(task.current)}/${num(task.target)}`) : t("未接取", "Not accepted")}
+                        </Chip>
+                        {!claimed && code ? (
+                          <span className="flex gap-1.5">
+                            {!accepted && !task.claimable ? (
+                              <OpBtn label={t("接取", "Accept")} ariaLabel={t(`${a.nickname} 接取 ${task.title ?? code}`, `Accept ${task.title ?? code}`)} busy={isPending("taskAccept", a.uid, { code })} onClick={() => runOp("taskAccept", t(`${task.title ?? code} 接取`, `Accept ${task.title ?? code}`), a.uid, { code })} />
+                            ) : null}
+                            {task.claimable ? (
+                              <OpBtn label={t("领取", "Claim")} primary ariaLabel={t(`${a.nickname} 领取 ${task.title ?? code}`, `Claim ${task.title ?? code}`)} busy={isPending("taskClaim", a.uid, { code })} onClick={() => runOp("taskClaim", t(`${task.title ?? code} 领取`, `Claim ${task.title ?? code}`), a.uid, { code })} />
+                            ) : null}
+                            <OpBtn label={t("自动", "Auto")} ariaLabel={t(`${a.nickname} 自动 ${task.title ?? code}`, `Auto ${task.title ?? code}`)} busy={isPending("taskAuto", a.uid, { code })} onClick={() => runOp("taskAuto", t(`${task.title ?? code} 自动`, `Auto ${task.title ?? code}`), a.uid, { code })} />
+                          </span>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="mt-2.5 flex gap-2">
+                  <OpBtn label={t("一键接取", "Accept all")} ariaLabel={t(`${a.nickname} 一键接取`, `Accept all for ${a.nickname}`)} busy={isPending("tasksAcceptAll", a.uid)} onClick={() => runOp("tasksAcceptAll", t(`${a.nickname} 一键接取`, `Accept all for ${a.nickname}`), a.uid)} />
+                  <OpBtn label={t("一键自动", "Auto all")} ariaLabel={t(`${a.nickname} 一键自动`, `Auto all for ${a.nickname}`)} primary busy={isPending("tasksAutoAll", a.uid)} onClick={() => runOp("tasksAutoAll", t(`${a.nickname} 一键自动`, `Auto all for ${a.nickname}`), a.uid)} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <Card
+        title={t("运营活动", "Campaign")}
+        sub={campaign ? t(`${num(campaign.accounts_ready)} 个账号有可领奖励`, `${num(campaign.accounts_ready)} accounts have claimable rewards`) : t("活动进度与领奖", "Campaign progress & rewards")}
+        right={
+          <div className="flex shrink-0 gap-2">
+            <OpBtn label={t("刷新活动", "Refresh")} onClick={() => void fetchExtra(["campaign", "vouchers"])} />
+            <OpBtn
+              label={t("一键领奖", "Claim all")}
+              primary
+              disabled={readyUids.length === 0}
+              busy={isPending("campaignClaim", undefined, { list: readyUids })}
+              onClick={() => runOp("campaignClaim", t("活动一键领奖", "Claim campaign rewards"), undefined, { list: readyUids, confirm: t(`为 ${readyUids.length} 个账号领取已达标的活动奖励，确认继续？`, `Claim ready campaign rewards for ${readyUids.length} accounts?`) })}
+            />
+          </div>
+        }
+      >
+        {campAccs.length === 0 ? (
+          <Empty text={t("暂无活动数据，点刷新活动拉取", "No campaign data — tap Refresh")} />
+        ) : (
+          <div className="flex flex-col gap-2 text-sm">
+            {campAccs.map((a, i) => (
+              <div key={a.uid ?? i} className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate font-semibold">{a.nickname}</span>
+                {a.error ? <span className="truncate text-xs text-[var(--dim)]">{String(a.error)}</span> : null}
+                {Array.isArray(a.ready) && a.ready.length ? <Chip tone="ok">{t("可领", "Ready")} {a.ready.length}</Chip> : <Chip tone="dim">{t("无可领", "None ready")}</Chip>}
+              </div>
+            ))}
+          </div>
+        )}
+        {voucherAccs.some((a) => Array.isArray(a.vouchers) && a.vouchers.length) ? (
+          <div className="mt-3 border-t border-[var(--divider)] pt-3">
+            <div className="mb-1.5 text-[13px] font-semibold text-[var(--dim)]">{t("我的券码", "My vouchers")}</div>
+            <div className="flex flex-col gap-1.5 text-sm">
+              {voucherAccs.flatMap((a) =>
+                (Array.isArray(a.vouchers) ? a.vouchers : []).map((v: Any, j: number) => (
+                  <div key={`${a.uid}-${j}`} className="flex items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate">{a.nickname} · {v.name ?? v.title ?? v.code ?? t("券", "Voucher")}</span>
+                    <span className="num shrink-0 text-xs text-[var(--dim)]">{v.expires_at ? fmtDay(v.expires_at) : v.code ?? ""}</span>
+                  </div>
+                )),
+              )}
+            </div>
+          </div>
+        ) : null}
+      </Card>
+    </>
   );
 }
 
-function ModelsSection({ models, errNote }: { models: Any; errNote: ReactNode }) {
+function ModelsSection({ S, accounts, runOp, isPending, errNote, fetchExtra }: { S: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode; fetchExtra: (names: string[]) => Promise<void> }) {
+  const models = S.models;
   const list: Any[] = Array.isArray(models?.models) ? models.models : [];
   const [q, setQ] = useState("");
+  const [testUid, setTestUid] = useState("");
+  const [testResult, setTestResult] = useState<Record<string, string>>({});
   const shown = list.filter((m) => !q || `${m.id} ${m.name}`.toLowerCase().includes(q.toLowerCase()));
+  const uid = testUid || accounts[0]?.uid || "";
+  const efforts = ["max", "xhigh", "high", "medium", "low", "minimal", "off"];
   return (
-    <Card title={t("模型与档位", "Models & Tiers")} sub={t(`共 ${list.length} 个模型`, `${list.length} models`)}>
+    <Card
+      title={t("模型与档位", "Models & Tiers")}
+      sub={t(`共 ${list.length} 个模型${models?.cached ? " · 目录缓存" : ""}`, `${list.length} models${models?.cached ? " · cached catalog" : ""}`)}
+      right={<OpBtn label={t("刷新目录", "Refresh catalog")} onClick={() => void fetchExtra(["modelsFresh"]).then(() => fetchExtra(["models"]))} />}
+    >
       {errNote}
-      <input
-        aria-label={t("搜索模型", "Search models")}
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder={t("搜索模型", "Search models")}
-        className="glass-soft mb-3 w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
-      />
+      <div className="mb-3 flex flex-col gap-2">
+        <input
+          aria-label={t("搜索模型", "Search models")}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={t("搜索模型", "Search models")}
+          className="cell w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+        />
+        <label className="flex items-center gap-2 text-sm">
+          <span className="shrink-0 text-[var(--dim)]">{t("测试账号", "Test account")}</span>
+          <select
+            aria-label={t("测试账号", "Test account")}
+            value={uid}
+            onChange={(e) => setTestUid(e.target.value)}
+            className="cell min-w-0 flex-1 rounded-full px-3 py-2 text-sm outline-none"
+          >
+            {accounts.map((a) => (
+              <option key={a.uid} value={a.uid}>{a.remark || a.nickname || a.uid}{a.realm === "global" ? t("（国际）", " (Global)") : t("（国内）", " (CN)")}{a.disabled ? t("·停用", "·disabled") : ""}</option>
+            ))}
+          </select>
+        </label>
+      </div>
       {shown.length === 0 ? (
         <Empty text={t("没有匹配的模型", "No matching models")} />
       ) : (
         <div className="flex flex-col gap-2">
           {shown.map((m, i) => (
-            <div key={m.id ?? i} className="glass-soft rounded-3xl p-3.5">
+            <div key={m.id ?? i} className="cell rounded-2xl p-3.5">
               <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-bold">{m.name ?? m.id}</span>
+                <span className="min-w-0 flex-1 truncate font-semibold">{m.name ?? m.id}</span>
                 {m.is_default ? <Chip tone="blue">{t("默认", "Default")}</Chip> : null}
                 {m.hidden ? <Chip tone="dim">{t("已隐藏", "Hidden")}</Chip> : null}
                 {m.credits ? <Chip tone="warn">{String(m.credits)}</Chip> : null}
@@ -1533,10 +1869,50 @@ function ModelsSection({ models, errNote }: { models: Any; errNote: ReactNode })
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {num(m.context_length) > 0 ? <Chip tone="dim">{t("上下文", "Context")} {fmtK(m.context_length)}</Chip> : null}
                 {num(m.max_output_tokens) > 0 ? <Chip tone="dim">{t("输出", "Output")} {fmtK(m.max_output_tokens)}</Chip> : null}
-                {m.default_effort ? <Chip tone="dim">{t("档位", "Tier")} {String(m.default_effort)}</Chip> : null}
                 {m.supports_images ? <Chip tone="dim">{t("识图", "Vision")}</Chip> : null}
                 {m.supports_tool_call ? <Chip tone="dim">{t("工具调用", "Tool calls")}</Chip> : null}
                 {m.tier ? <Chip tone="dim">{String(m.tier)}</Chip> : null}
+              </div>
+              {testResult[m.id] ? <p className="mt-1.5 text-[13px] font-semibold">{testResult[m.id]}</p> : null}
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-[13px] text-[var(--dim)]">
+                  {t("网关档位", "Gateway tier")}
+                  <select
+                    aria-label={t(`${m.id} 网关档位`, `Gateway tier ${m.id}`)}
+                    value={m.gateway_effort ?? m.default_effort ?? "high"}
+                    onChange={(e) => runOp("modelEffort", t(`${m.id} 档位 ${e.target.value}`, `Tier ${m.id} ${e.target.value}`), undefined, { value: String(m.id), value2: e.target.value })}
+                    className="rounded-full bg-[var(--surface)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none"
+                  >
+                    {efforts.map((ef) => <option key={ef} value={ef}>{ef}</option>)}
+                  </select>
+                </label>
+                <OpBtn
+                  label={m.hidden ? t("恢复可见", "Unhide") : t("隐藏", "Hide")}
+                  ariaLabel={t(`${m.id} ${m.hidden ? "恢复可见" : "隐藏"}`, `${m.hidden ? "Unhide" : "Hide"} ${m.id}`)}
+                  busy={isPending("modelHidden", undefined, { value: String(m.id), flag: !m.hidden })}
+                  onClick={() => runOp("modelHidden", t(`${m.id} ${m.hidden ? "恢复可见" : "隐藏"}`, `${m.hidden ? "Unhide" : "Hide"} ${m.id}`), undefined, { value: String(m.id), flag: !m.hidden })}
+                />
+                <OpBtn
+                  label={t("测试", "Test")}
+                  primary
+                  disabled={!uid}
+                  ariaLabel={t(`测试模型 ${m.id}`, `Test model ${m.id}`)}
+                  busy={isPending("modelTest", uid, { value: String(m.id) })}
+                  onClick={() =>
+                    runOp("modelTest", t(`测试 ${m.id}`, `Test ${m.id}`), uid, {
+                      value: String(m.id),
+                      onData: (data) => {
+                        const d = (data ?? {}) as Any;
+                        const head = d.ok ? "✓ " : d.limited ? t("⏳ 额度满 ", "⏳ Quota full ") : "✗ ";
+                        const bits = [`${(num(d.elapsed_ms) / 1000).toFixed(1)}s`];
+                        if (d.reset_at) bits.push(t(`重置 ${fmtDate(d.reset_at)}`, `resets ${fmtDate(d.reset_at)}`));
+                        if (!d.ok && d.detail) bits.push(String(d.detail).slice(0, 80));
+                        if (d.realm_mismatch) bits.push(t(`账号在${d.account_realm === "global" ? "国际站" : "国内站"}`, `account realm ${d.account_realm}`));
+                        setTestResult((prev) => ({ ...prev, [m.id]: head + bits.join(" · ") }));
+                      },
+                    })
+                  }
+                />
               </div>
             </div>
           ))}
@@ -1546,41 +1922,129 @@ function ModelsSection({ models, errNote }: { models: Any; errNote: ReactNode })
   );
 }
 
-function ModelRulesSection({ data, accounts, errNote }: { data: Any; accounts: Any[]; errNote: ReactNode }) {
+function ModelRulesSection({ data, accounts, runOp, isPending, errNote }: { data: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode }) {
   const rules: Any[] = Array.isArray(data?.rules) ? data.rules : [];
   const assignments: Any = data?.assignments ?? {};
   const nick = (uid: string) => accounts.find((a) => a.uid === uid)?.nickname ?? uid.slice(0, 8);
+  const [form, setForm] = useState<{ id: string; name: string; mode: string; models: string; minCredits: string; note: string } | null>(null);
+  const saveForm = () => {
+    if (!form) return;
+    runOp("modelRuleSave", form.id ? t(`保存规则 ${form.name}`, `Save rule ${form.name}`) : t(`新建规则 ${form.name}`, `Create rule ${form.name}`), undefined, {
+      code: form.id,
+      value: form.name.trim(),
+      value2: form.mode,
+      list: form.models.split(/[\n,，\s]+/).map((x) => x.trim()).filter(Boolean),
+      num: Number(form.minCredits) || 0,
+      text: form.note,
+    });
+    setForm(null);
+  };
   return (
-    <Card title={t("模型规则", "Model Rules")} sub={t("按账号绑定的模型路由规则", "Per-account model routing rules")}>
+    <Card
+      title={t("模型规则", "Model Rules")}
+      sub={t("黑/白名单挂到账号即刻影响选号", "Deny/allow lists applied per account")}
+      right={<OpBtn label={t("新建规则", "New rule")} primary onClick={() => setForm({ id: "", name: "", mode: "deny", models: "", minCredits: "", note: "" })} />}
+    >
       {errNote}
+      {form ? (
+        <div className="cell mb-3 flex flex-col gap-2 rounded-2xl p-3.5">
+          <input aria-label={t("规则名称", "Rule name")} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={t("规则名称", "Rule name")} className="rounded-2xl bg-[var(--surface)] px-3.5 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]" />
+          <div className="flex gap-2">
+            <select aria-label={t("规则模式", "Rule mode")} value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })} className="rounded-full bg-[var(--surface)] px-3 py-2 text-sm outline-none">
+              <option value="deny">{t("黑名单（禁用这些模型）", "Deny list")}</option>
+              <option value="allow">{t("白名单（只用这些模型）", "Allow list")}</option>
+            </select>
+            <input aria-label={t("积分线", "Min credits")} value={form.minCredits} onChange={(e) => setForm({ ...form, minCredits: e.target.value.replace(/[^\d]/g, "") })} placeholder={t("积分线（黑名单可选）", "Min credits (deny only)")} inputMode="numeric" className="num min-w-0 flex-1 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+          </div>
+          <textarea aria-label={t("模型列表", "Model list")} value={form.models} onChange={(e) => setForm({ ...form, models: e.target.value })} placeholder={t("模型名，一行一个，可带 cn:/global: 前缀", "Model names, one per line, cn:/global: prefix ok")} rows={4} className="rounded-2xl bg-[var(--surface)] px-3.5 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]" />
+          <input aria-label={t("备注", "Note")} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder={t("备注（可选）", "Note (optional)")} className="rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+          <div className="flex gap-2">
+            <OpBtn label={t("保存规则", "Save rule")} primary disabled={!form.name.trim() || !form.models.trim()} onClick={saveForm} />
+            <OpBtn label={t("取消", "Cancel")} onClick={() => setForm(null)} />
+          </div>
+        </div>
+      ) : null}
       {rules.length === 0 ? (
-        <Empty text={t("还没有模型规则，在原面板里创建后这里会显示", "No model rules yet — create them in the original panel and they will show here")} />
+        <Empty text={t("还没有模型规则，点「新建规则」创建", "No model rules yet — tap New rule")} />
       ) : (
         <div className="flex flex-col gap-2">
           {rules.map((r, i) => (
-            <div key={r.id ?? i} className="glass-soft rounded-3xl p-3.5">
-              <div className="font-bold">{r.name ?? r.id ?? t(`规则 ${i + 1}`, `Rule ${i + 1}`)}</div>
-              <pre className="mt-1 overflow-x-auto text-xs whitespace-pre-wrap text-[var(--dim)]">{JSON.stringify(r, null, 1).slice(0, 600)}</pre>
+            <div key={r.id ?? i} className="cell rounded-2xl p-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-semibold">{r.name ?? r.id}</span>
+                <Chip tone={r.mode === "allow" ? "ok" : "bad"}>{r.mode === "allow" ? t("白名单", "Allow") : t("黑名单", "Deny")}</Chip>
+                <Chip tone="dim">{t(`${num(r.accounts)} 个账号`, `${num(r.accounts)} accounts`)}</Chip>
+                {num(r.min_credits) > 0 ? <Chip tone="warn">{t(`积分线 ${fmt(r.min_credits)}`, `below ${fmt(r.min_credits)} cr`)}</Chip> : null}
+              </div>
+              <div className="num mt-1 text-xs break-all text-[var(--dim)]">{Array.isArray(r.models) ? r.models.join(", ") : ""}</div>
+              {r.note ? <p className="mt-1 text-[13px] text-[var(--dim)]">{r.note}</p> : null}
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <OpBtn label={t("应用到全部账号", "Apply to all")} primary busy={isPending("modelRuleApply", undefined, { code: String(r.id), flag: true })} onClick={() => runOp("modelRuleApply", t(`规则 ${r.name} 应用到全部`, `Apply rule ${r.name} to all`), undefined, { code: String(r.id), list: accounts.map((a) => String(a.uid)), flag: true })} />
+                <OpBtn label={t("从全部账号摘掉", "Remove from all")} busy={isPending("modelRuleApply", undefined, { code: String(r.id), flag: false })} onClick={() => runOp("modelRuleApply", t(`规则 ${r.name} 摘掉`, `Unapply rule ${r.name}`), undefined, { code: String(r.id), list: accounts.map((a) => String(a.uid)), flag: false })} />
+                <OpBtn label={t("编辑", "Edit")} onClick={() => setForm({ id: String(r.id), name: r.name ?? "", mode: r.mode ?? "deny", models: (Array.isArray(r.models) ? r.models : []).join("\n"), minCredits: r.min_credits ? String(r.min_credits) : "", note: r.note ?? "" })} />
+                <OpBtn label={t("删除", "Delete")} danger busy={isPending("modelRuleDelete", undefined, { code: String(r.id) })} onClick={() => runOp("modelRuleDelete", t(`删除规则 ${r.name}`, `Delete rule ${r.name}`), undefined, { code: String(r.id), confirm: t(`删除规则「${r.name}」并从所有账号摘掉引用，确认？`, `Delete rule "${r.name}" and unapply it everywhere?`) })} />
+              </div>
             </div>
           ))}
         </div>
       )}
-      {Object.keys(assignments).length ? (
+      {accounts.length && rules.length ? (
         <div className="mt-3">
-          <div className="mb-1.5 text-[13px] font-semibold text-[var(--dim)]">{t("账号绑定", "Account bindings")}</div>
-          <KV rows={Object.entries(assignments).map(([uid, v]) => [nick(uid), Array.isArray(v) ? v.join(", ") : String(v)] as [string, ReactNode])} />
+          <div className="mb-1.5 text-[13px] font-semibold text-[var(--dim)]">{t("账号绑定（点规则名切换）", "Account bindings (tap a rule to toggle)")}</div>
+          <div className="flex flex-col gap-2">
+            {accounts.map((a) => {
+              const mine: string[] = Array.isArray(assignments[a.uid]) ? assignments[a.uid] : [];
+              return (
+                <div key={a.uid} className="flex flex-wrap items-center gap-1.5 text-sm">
+                  <span className="w-24 shrink-0 truncate font-semibold">{a.remark || a.nickname || nick(a.uid)}</span>
+                  {rules.map((r) => {
+                    const on = mine.includes(r.id);
+                    const next = on ? mine.filter((x) => x !== r.id) : [...mine, String(r.id)];
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        aria-label={t(`${a.nickname} ${on ? "摘掉" : "挂上"}规则 ${r.name}`, `${on ? "Unapply" : "Apply"} rule ${r.name} for ${a.nickname}`)}
+                        aria-pressed={on}
+                        onClick={() => runOp("accountModelRules", t(`${a.nickname} 规则绑定`, `Rule bindings ${a.nickname}`), a.uid, { list: next })}
+                        className="rounded-full px-3 py-1 text-[13px] font-medium transition active:scale-95"
+                        style={on ? { background: "var(--accent-soft)", color: "var(--accent)" } : { background: "var(--fill)", color: "var(--dim)" }}
+                      >
+                        {on ? "✓ " : ""}{r.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : null}
     </Card>
   );
 }
 
-function ModelLimitsSection({ data, errNote }: { data: Any; errNote: ReactNode }) {
+function ModelLimitsSection({ data, runOp, isPending, errNote, fetchExtra }: { data: Any; runOp: RunOp; isPending: IsPending; errNote: ReactNode; fetchExtra: (names: string[]) => Promise<void> }) {
   const view = data?.view ?? {};
   const rows: Any[] = Array.isArray(view.rows) ? view.rows : [];
   const totals = view.totals ?? {};
+  const presets: Any[] = Array.isArray(view.presets) ? view.presets : [];
+  const observe = !!view.policy?.only_observe;
+  const downloadExport = (payload: unknown) => {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "model-limits.json";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  };
   return (
-    <Card title={t("限流映射", "Rate Limits")} sub={t(`策略 ${view.policy?.preset ?? "—"} · 共 ${num(totals.models)} 个模型`, `Policy ${view.policy?.preset ?? "—"} · ${num(totals.models)} models`)}>
+    <Card
+      title={t("限流映射", "Rate Limits")}
+      sub={t(`策略 ${view.policy?.preset ?? "—"} · 共 ${num(totals.models)} 个模型${observe ? " · 仅观察" : ""}`, `Policy ${view.policy?.preset ?? "—"} · ${num(totals.models)} models${observe ? " · observe only" : ""}`)}
+      right={<OpBtn label={t("重算", "Recalculate")} onClick={() => void fetchExtra(["modelLimitsFresh"]).then(() => fetchExtra(["modelLimits"]))} />}
+    >
       {errNote}
       {!data ? (
         <Empty text={t("暂无限流数据", "No rate-limit data yet")} />
@@ -1593,20 +2057,45 @@ function ModelLimitsSection({ data, errNote }: { data: Any; errNote: ReactNode }
               [t("受限模型", "Limited"), fmt(totals.limited_models)],
               [t("降级模型", "Degrading"), fmt(totals.degrading_models)],
             ].map(([k, v]) => (
-              <div key={k} className="glass-soft rounded-3xl px-1 py-2.5">
-                <div className="num text-base font-extrabold">{v}</div>
+              <div key={k} className="cell rounded-2xl px-1 py-2.5">
+                <div className="num text-base font-semibold">{v}</div>
                 <div className="text-xs text-[var(--dim)]">{k}</div>
               </div>
             ))}
           </div>
+          {presets.length ? (
+            <div className="mb-3 flex flex-wrap gap-2">
+              {presets.map((pr) => (
+                <OpBtn
+                  key={pr.id}
+                  label={String(pr.name ?? pr.id)}
+                  primary={view.policy?.preset === pr.id}
+                  ariaLabel={t(`套用预设 ${pr.name}`, `Apply preset ${pr.name}`)}
+                  busy={isPending("modelLimitsPreset", undefined, { code: String(pr.id) })}
+                  onClick={() => runOp("modelLimitsPreset", t(`套用预设 ${pr.name}`, `Apply preset ${pr.name}`), undefined, { code: String(pr.id), confirm: pr.note ? String(pr.note) : undefined })}
+                />
+              ))}
+            </div>
+          ) : null}
+          <div className="mb-3 flex flex-wrap gap-2">
+            <OpBtn
+              label={observe ? t("关闭仅观察（开始拦截）", "Stop observe-only") : t("仅观察模式", "Observe only")}
+              busy={isPending("modelLimitsObserve", undefined, { flag: !observe })}
+              onClick={() => runOp("modelLimitsObserve", observe ? t("关闭仅观察", "Stop observe-only") : t("开启仅观察", "Enable observe-only"), undefined, { flag: !observe })}
+            />
+            <OpBtn label={t("导出策略", "Export policy")} busy={isPending("modelLimitsExport")} onClick={() => runOp("modelLimitsExport", t("导出限流策略", "Export rate-limit policy"), undefined, { value: "json", onData: downloadExport })} />
+            <OpBtn label={t("重置策略", "Reset policy")} danger busy={isPending("modelLimitsReset")} onClick={() => runOp("modelLimitsReset", t("重置限流策略", "Reset rate-limit policy"), undefined, { confirm: t("重置为默认限流策略，现有自定义额度会被清掉，确认？", "Reset to the default rate-limit policy and drop custom quotas?") })} />
+          </div>
           <div className="flex flex-col gap-2">
             {rows.map((r, i) => {
-              const used = num(r.usage?.tokens);
+              const used = num(r.pool?.used_tokens) || num(r.usage?.tokens);
               const quota = num(r.pool?.quota_tokens) || num(r.quota?.token_per_pool);
               return (
-                <div key={r.full_name ?? i} className="glass-soft rounded-3xl p-3">
-                  <div className="flex items-baseline gap-2 text-sm">
+                <div key={r.full_name ?? i} className="cell rounded-2xl p-3">
+                  <div className="flex flex-wrap items-baseline gap-2 text-sm">
                     <span className="min-w-0 flex-1 truncate font-semibold">{r.full_name ?? r.model}</span>
+                    {r.limit_state && r.limit_state !== "ok" ? <Chip tone="warn">{String(r.limit_state)}</Chip> : null}
+                    {r.degrading ? <Chip tone="warn">{t("降级中", "Degrading")}</Chip> : null}
                     {r.rate ? <Chip tone="dim">{t("倍率", "Rate")} {String(r.rate)}</Chip> : null}
                     <span className="num text-xs text-[var(--dim)]">{fmt(r.usage?.requests)} {t("请求", "req")} · {fmt1(r.usage?.credits)} {t("分", "cr")}</span>
                   </div>
@@ -1626,13 +2115,14 @@ function ModelLimitsSection({ data, errNote }: { data: Any; errNote: ReactNode }
   );
 }
 
-function QuotascanSection({ data, runOp, opPending, errNote }: { data: Any; runOp: RunOp; opPending: boolean; errNote: ReactNode }) {
+function QuotascanSection({ data, accounts, runOp, isPending, errNote }: { data: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode }) {
   const rows: Any[] = Array.isArray(data?.rows) ? data.rows : [];
+  const nick = (uid: string) => accounts.find((a) => a.uid === uid)?.nickname ?? uid.slice(0, 8);
   return (
     <Card
       title={t("额度扫描", "Quota Scan")}
       sub={t("定期扫描各账号额度余量", "Periodically scans each account's remaining quota")}
-      right={<OpBtn label={data?.running ? t("扫描中…", "Scanning…") : t("立即扫描", "Scan now")} primary disabled={opPending || !!data?.running} onClick={() => runOp("quotascanRun", t("额度扫描", "Quota scan"))} />}
+      right={<OpBtn label={data?.running ? t("扫描中…", "Scanning…") : t("立即扫描", "Scan now")} primary disabled={!!data?.running} busy={isPending("quotascanRun")} onClick={() => runOp("quotascanRun", t("额度扫描", "Quota scan"))} />}
     >
       {errNote}
       {!data ? (
@@ -1641,7 +2131,7 @@ function QuotascanSection({ data, runOp, opPending, errNote }: { data: Any; runO
         <>
           <KV
             rows={[
-              [t("状态", "Status"), data.enabled ? t("已启用", "Enabled") : t("未启用", "Disabled")],
+              [t("状态", "Status"), <span key="s" className="font-semibold" style={{ color: data.enabled ? "var(--ok)" : "var(--dim)" }}>{data.enabled ? t("已启用", "Enabled") : t("未启用", "Disabled")}{data.running ? t(" · 扫描中", " · running") : ""}</span>],
               [t("扫描间隔", "Interval"), t(`${num(data.interval)} 分钟`, `${num(data.interval)} min`)],
               [t("每批账号", "Accounts per batch"), fmt(data.batch)],
               [t("上次运行", "Last run"), fmtDate(data.last_run)],
@@ -1651,8 +2141,16 @@ function QuotascanSection({ data, runOp, opPending, errNote }: { data: Any; runO
           {rows.length ? (
             <div className="mt-2 flex flex-col gap-2">
               {rows.map((r, i) => (
-                <div key={i} className="glass-soft rounded-3xl p-3 text-sm">
-                  <pre className="overflow-x-auto text-xs whitespace-pre-wrap">{JSON.stringify(r, null, 1).slice(0, 500)}</pre>
+                <div key={i} className="cell rounded-2xl p-3 text-sm">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate font-semibold">{nick(String(r.uid ?? ""))} · {r.model}</span>
+                    {r.last_result ? <Chip tone={String(r.last_result).includes("ok") || String(r.last_result).includes("avail") ? "ok" : "warn"}>{String(r.last_result)}</Chip> : null}
+                  </div>
+                  <div className="num mt-1 text-xs text-[var(--dim)]">
+                    {t("上次尝试", "Last try")} {fmtDate(r.last_try)} · {t("上次成功", "Last OK")} {fmtDate(r.last_ok)} · {t("下次到期", "Next due")} {fmtDate(r.next_due)}
+                    {num(r.fails) > 0 ? ` · ${t("连败", "fails")} ${num(r.fails)}` : ""}
+                    {r.last_reset_at ? ` · ${t("重置", "reset")} ${fmtDate(r.last_reset_at)}` : ""}
+                  </div>
                 </div>
               ))}
             </div>
@@ -1665,31 +2163,126 @@ function QuotascanSection({ data, runOp, opPending, errNote }: { data: Any; runO
   );
 }
 
-function ProxiesSection({ data, runOp, opPending, errNote }: { data: Any; runOp: RunOp; opPending: boolean; errNote: ReactNode }) {
+function ProxiesSection({ data, accounts, runOp, isPending, errNote }: { data: Any; accounts: Any[]; runOp: RunOp; isPending: IsPending; errNote: ReactNode }) {
   const list: Any[] = Array.isArray(data?.proxies) ? data.proxies : [];
   const health = data?.health ?? {};
+  const bindings: Any = data?.bindings ?? {};
+  const realms: Any = data?.realms ?? {};
+  const [importText, setImportText] = useState("");
+  const [showImport, setShowImport] = useState(false);
+  const [hUrl, setHUrl] = useState<string | null>(null);
+  const [hInterval, setHInterval] = useState("");
+  const [hTimeout, setHTimeout] = useState("");
+  const statusMeta = (p: Any): { label: string; color: string } => {
+    if (p.enabled === false || p.status === "disabled") return { label: t("已停用", "Disabled"), color: "var(--dim)" };
+    if (p.checking) return { label: t("检测中", "Checking"), color: "var(--accent)" };
+    if (p.status === "healthy" || p.status === "ok" || p.healthy === true) return { label: t("正常", "Healthy"), color: "var(--ok)" };
+    if (p.status === "pending" || !p.status) return { label: t("待检测", "Pending"), color: "var(--warn)" };
+    return { label: t("异常", "Unhealthy"), color: "var(--bad)" };
+  };
+  const bindSelect = (current: Any, onPick: (mode: string, proxyId: string) => void, aria: string) => (
+    <select
+      aria-label={aria}
+      value={current?.mode === "fixed" && current?.proxy_id ? `fixed:${current.proxy_id}` : current?.mode ?? "direct"}
+      onChange={(e) => {
+        const v = e.target.value;
+        if (v.startsWith("fixed:")) onPick("fixed", v.slice(6));
+        else onPick(v, "");
+      }}
+      className="cell min-w-0 flex-1 rounded-full px-3 py-2 text-sm outline-none"
+    >
+      <option value="direct">{t("直连", "Direct")}</option>
+      <option value="auto">{t("自动挑选", "Auto")}</option>
+      {list.map((p) => (
+        <option key={p.id} value={`fixed:${p.id}`}>{p.name ?? p.id}</option>
+      ))}
+    </select>
+  );
   return (
     <Card
       title={t("代理池", "Proxies")}
       sub={t(`共 ${list.length} 个代理`, `${list.length} proxies`)}
-      right={<OpBtn label={t("检测全部", "Check all")} disabled={opPending} onClick={() => runOp("proxiesCheck", t("代理检测", "Proxy check"))} />}
+      right={
+        <div className="flex shrink-0 gap-2">
+          <OpBtn label={t("检测全部", "Check all")} busy={isPending("proxiesCheck")} onClick={() => runOp("proxiesCheck", t("代理检测", "Proxy check"))} />
+          <OpBtn label={t("添加 WARP", "Add WARP")} busy={isPending("proxyWarp")} onClick={() => runOp("proxyWarp", t("添加 WARP 代理", "Add WARP proxy"))} />
+          <OpBtn label={t("导入", "Import")} primary onClick={() => setShowImport((v) => !v)} />
+        </div>
+      }
     >
       {errNote}
+      {showImport ? (
+        <div className="cell mb-3 flex flex-col gap-2 rounded-2xl p-3.5">
+          <textarea
+            aria-label={t("导入代理", "Import proxies")}
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            placeholder={t("每行一个代理，如 socks5://user:pass@host:port 或 http://host:port", "One proxy per line, e.g. socks5://user:pass@host:port")}
+            rows={4}
+            className="rounded-2xl bg-[var(--surface)] px-3.5 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+          />
+          <div className="flex gap-2">
+            <OpBtn label={t("导入代理", "Import proxies")} primary disabled={!importText.trim()} busy={isPending("proxyImport", undefined, { text: importText })} onClick={() => runOp("proxyImport", t("导入代理", "Import proxies"), undefined, { text: importText })} />
+            <OpBtn label={t("取消", "Cancel")} onClick={() => setShowImport(false)} />
+          </div>
+        </div>
+      ) : null}
       {list.length === 0 ? (
         <Empty text={t("代理池为空，账号直连上游", "No proxies — accounts connect directly")} />
       ) : (
         <div className="flex flex-col gap-2">
-          {list.map((p, i) => (
-            <div key={p.id ?? i} className="glass-soft rounded-3xl p-3.5 text-sm">
-              <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-bold">{p.name ?? p.id ?? t(`代理 ${i + 1}`, `Proxy ${i + 1}`)}</span>
-                <Chip tone={p.healthy === false ? "bad" : "ok"}>{p.healthy === false ? t("异常", "Unhealthy") : t("正常", "Healthy")}</Chip>
+          {list.map((p, i) => {
+            const meta = statusMeta(p);
+            return (
+              <div key={p.id ?? i} className="cell rounded-2xl p-3.5 text-sm">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate font-semibold">{p.name ?? p.id ?? t(`代理 ${i + 1}`, `Proxy ${i + 1}`)}</span>
+                  {p.region_label ? <Chip tone="dim">{String(p.region_label)}</Chip> : null}
+                  {num(p.latency_ms) > 0 ? <span className="num text-xs text-[var(--dim)]">{fmt(p.latency_ms)}ms</span> : null}
+                  <span className="shrink-0 text-[13px] font-semibold" style={{ color: meta.color }}>● {meta.label}</span>
+                </div>
+                <div className="num mt-0.5 truncate text-xs text-[var(--dim)]">{p.url ?? p.address ?? ""}{num(p.bound_count) > 0 ? ` · ${t(`绑定 ${num(p.bound_count)} 个账号`, `${num(p.bound_count)} accounts bound`)}` : ""}</div>
+                {p.last_error ? <div className="mt-0.5 truncate text-xs text-[var(--bad)]">{String(p.last_error)}</div> : null}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <OpBtn label={t("检测", "Check")} ariaLabel={t(`检测代理 ${p.name ?? p.id}`, `Check proxy ${p.name ?? p.id}`)} busy={isPending("proxyCheckOne", undefined, { code: String(p.id) })} onClick={() => runOp("proxyCheckOne", t(`检测代理 ${p.name ?? p.id}`, `Check proxy ${p.name ?? p.id}`), undefined, { code: String(p.id) })} />
+                  <OpBtn
+                    label={p.enabled === false ? t("启用", "Enable") : t("停用", "Disable")}
+                    ariaLabel={t(`${p.enabled === false ? "启用" : "停用"}代理 ${p.name ?? p.id}`, `${p.enabled === false ? "Enable" : "Disable"} proxy ${p.name ?? p.id}`)}
+                    busy={isPending("proxyToggle", undefined, { code: String(p.id), value: String(p.name ?? ""), flag: p.enabled === false })}
+                    onClick={() => runOp("proxyToggle", t(`${p.enabled === false ? "启用" : "停用"}代理 ${p.name ?? p.id}`, `${p.enabled === false ? "Enable" : "Disable"} proxy ${p.name ?? p.id}`), undefined, { code: String(p.id), value: String(p.name ?? ""), flag: p.enabled === false })}
+                  />
+                  <OpBtn label={t("删除", "Delete")} danger ariaLabel={t(`删除代理 ${p.name ?? p.id}`, `Delete proxy ${p.name ?? p.id}`)} busy={isPending("proxyDelete", undefined, { code: String(p.id) })} onClick={() => runOp("proxyDelete", t(`删除代理 ${p.name ?? p.id}`, `Delete proxy ${p.name ?? p.id}`), undefined, { code: String(p.id), confirm: t(`删除代理「${p.name ?? p.id}」，确认？`, `Delete proxy "${p.name ?? p.id}"?`) })} />
+                </div>
               </div>
-              <div className="num mt-0.5 truncate text-xs text-[var(--dim)]">{p.url ?? p.address ?? ""}</div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
+      {accounts.length ? (
+        <div className="mt-3">
+          <div className="mb-1.5 text-[13px] font-semibold text-[var(--dim)]">{t("账号出口绑定", "Account exit binding")}</div>
+          <div className="flex flex-col gap-2">
+            {accounts.map((a) => (
+              <label key={a.uid} className="flex items-center gap-2 text-sm">
+                <span className="w-24 shrink-0 truncate font-semibold">{a.remark || a.nickname || a.uid}</span>
+                {bindSelect(bindings[a.uid], (mode, proxyId) =>
+                  runOp("accountProxy", t(`${a.nickname} 出口绑定`, `Exit binding ${a.nickname}`), a.uid, { code: proxyId, value: mode }),
+                  t(`${a.nickname} 出口绑定`, `Exit binding ${a.nickname}`),
+                )}
+              </label>
+            ))}
+            {(["cn", "global"] as const).map((realm) => (
+              <label key={realm} className="flex items-center gap-2 text-sm">
+                <span className="w-24 shrink-0 truncate font-semibold">{realm === "cn" ? t("国内默认", "CN default") : t("国际默认", "Global default")}</span>
+                {bindSelect(realms[realm], (mode, proxyId) =>
+                  runOp("realmProxy", t(`${realm === "cn" ? "国内" : "国际"}默认出口`, `${realm} default exit`), undefined, { code: realm, value: mode, value2: proxyId }),
+                  t(`${realm} 默认出口`, `${realm} default exit`),
+                )}
+              </label>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div className="mt-3">
         <div className="mb-1 text-[13px] font-semibold text-[var(--dim)]">{t("健康检查", "Health check")}</div>
         <KV
@@ -1699,62 +2292,174 @@ function ProxiesSection({ data, runOp, opPending, errNote }: { data: Any; runOp:
             [t("失败 / 恢复阈值", "Fail / recover thresholds"), `${num(health.failure_threshold)} / ${num(health.success_threshold)}`],
           ]}
         />
+        <div className="mt-2 flex flex-col gap-2">
+          <input aria-label={t("健康检查地址", "Health check URL")} value={hUrl ?? health.url ?? ""} onChange={(e) => setHUrl(e.target.value)} placeholder={t("检查地址", "Check URL")} className="cell num w-full rounded-full px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+          <div className="flex gap-2">
+            <input aria-label={t("检查间隔秒", "Interval seconds")} value={hInterval} onChange={(e) => setHInterval(e.target.value.replace(/[^\d]/g, ""))} placeholder={t(`间隔秒（现 ${num(health.interval_seconds)}）`, `Interval s (now ${num(health.interval_seconds)})`)} inputMode="numeric" className="cell num min-w-0 flex-1 rounded-full px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+            <input aria-label={t("检查超时秒", "Timeout seconds")} value={hTimeout} onChange={(e) => setHTimeout(e.target.value.replace(/[^\d]/g, ""))} placeholder={t(`超时秒（现 ${num(health.timeout_seconds)}）`, `Timeout s (now ${num(health.timeout_seconds)})`)} inputMode="numeric" className="cell num min-w-0 flex-1 rounded-full px-3.5 py-2 text-sm outline-none placeholder:text-[var(--dim)]" />
+            <OpBtn
+              label={t("保存检查设置", "Save health settings")}
+              primary
+              onClick={() =>
+                runOp("proxyHealth", t("保存健康检查设置", "Save health settings"), undefined, {
+                  value: hUrl ?? health.url ?? "",
+                  num: Number(hInterval) || num(health.interval_seconds) || 60,
+                  num2: Number(hTimeout) || num(health.timeout_seconds) || 30,
+                  num3: num(health.failure_threshold) || 3,
+                  list: [String(num(health.success_threshold) || 1)],
+                })
+              }
+            />
+          </div>
+        </div>
       </div>
     </Card>
   );
 }
 
-function LogsSection({ data, errNote }: { data: Any; errNote: ReactNode }) {
+function LogsSection({ S, runOp, isPending, errNote, fetchExtra }: { S: Any; runOp: RunOp; isPending: IsPending; errNote: ReactNode; fetchExtra: (names: string[]) => Promise<void> }) {
+  const data = S.logs;
   const entries: Any[] = Array.isArray(data?.entries) ? [...data.entries].reverse() : [];
   const [q, setQ] = useState("");
-  const shown = entries.filter((e) => !q || `${e.ch} ${e.text}`.toLowerCase().includes(q.toLowerCase())).slice(0, 120);
+  const [ch, setCh] = useState("");
+  const channels = [...new Set(entries.map((e) => String(e.ch ?? "")).filter(Boolean))];
+  const shown = entries
+    .filter((e) => (!ch || e.ch === ch) && (!q || `${e.ch} ${e.text}`.toLowerCase().includes(q.toLowerCase())))
+    .slice(0, 120);
+  const errRows: Any[] = Array.isArray(S.errorSummary?.rows) ? S.errorSummary.rows : Array.isArray(S.errorSummary?.errors) ? S.errorSummary.errors : [];
+  const metrics = S.requestMetrics;
+  const exportLogs = () => {
+    const text = entries.map((e) => `${e.ts ?? ""} [${e.ch ?? ""}] ${e.text ?? ""}`).join("\n");
+    const blob = new Blob([text], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "workbuddy-logs.txt";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  };
   return (
-    <Card title={t("运行日志", "Logs")} sub={t(`最近 ${entries.length} 条`, `Latest ${entries.length} entries`)}>
-      {errNote}
-      <input
-        aria-label={t("搜索日志", "Search logs")}
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder={t("搜索日志", "Search logs")}
-        className="glass-soft mb-3 w-full rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
-      />
-      {shown.length === 0 ? (
-        <Empty text={t("没有匹配的日志", "No matching log entries")} />
-      ) : (
-        <div className="flex flex-col gap-1 font-mono text-xs leading-relaxed">
-          {shown.map((e, i) => (
-            <div key={e.seq ?? i} className="flex gap-2">
-              <span className="num shrink-0 text-[var(--dim)]">{fmtDate(e.ts)}</span>
-              <span className="shrink-0 font-bold text-[var(--accent)]">{e.ch}</span>
-              <span className="min-w-0 break-words">{e.text}</span>
-            </div>
-          ))}
+    <>
+      <Card
+        title={t("运行日志", "Logs")}
+        sub={t(`最近 ${entries.length} 条`, `Latest ${entries.length} entries`)}
+        right={
+          <div className="flex shrink-0 gap-2">
+            <OpBtn label={t("导出日志", "Export logs")} disabled={entries.length === 0} onClick={exportLogs} />
+            <OpBtn label={t("清空请求记录", "Clear request logs")} danger busy={isPending("requestLogsClear")} onClick={() => runOp("requestLogsClear", t("清空请求记录", "Clear request logs"), undefined, { confirm: t("清空请求事件归档，确认？运行日志不受影响。", "Clear the request-event archive? Runtime logs are unaffected.") })} />
+          </div>
+        }
+      >
+        {errNote}
+        <div className="mb-3 flex gap-2">
+          <input
+            aria-label={t("搜索日志", "Search logs")}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={t("搜索日志", "Search logs")}
+            className="cell min-w-0 flex-1 rounded-full px-4 py-2.5 text-sm outline-none placeholder:text-[var(--dim)]"
+          />
+          <select aria-label={t("日志频道", "Log channel")} value={ch} onChange={(e) => setCh(e.target.value)} className="cell shrink-0 rounded-full px-3 py-2.5 text-sm outline-none">
+            <option value="">{t("全部频道", "All channels")}</option>
+            {channels.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
         </div>
-      )}
-    </Card>
+        {shown.length === 0 ? (
+          <Empty text={t("没有匹配的日志", "No matching log entries")} />
+        ) : (
+          <div className="flex flex-col gap-1 font-mono text-xs leading-relaxed">
+            {shown.map((e, i) => (
+              <div key={e.seq ?? i} className="flex gap-2">
+                <span className="num shrink-0 text-[var(--dim)]">{fmtDate(e.ts)}</span>
+                <span className="shrink-0 font-semibold text-[var(--accent)]">{e.ch}</span>
+                <span className="min-w-0 break-words">{e.text}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      {errRows.length ? (
+        <Card
+          title={t("错误汇总", "Error summary")}
+          sub={t("确认后不再重复提醒同一错误", "Acknowledged errors stop nagging")}
+          right={<OpBtn label={t("全部确认", "Ack all")} onClick={() => runOp("errorAck", t("确认全部错误", "Acknowledge all errors"), undefined, { value: "ack", list: errRows.map((r) => String(r.key ?? r.id ?? "")).filter(Boolean) })} />}
+        >
+          <div className="flex flex-col gap-2 text-sm">
+            {errRows.slice(0, 15).map((r, i) => (
+              <div key={r.key ?? i} className="flex flex-wrap items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate" title={r.sample ?? ""}>{[r.account, r.kind, r.model].filter(Boolean).join(" · ") || r.key || "—"}</span>
+                {num(r.count) > 0 ? <Chip tone="bad">×{fmt(r.count)}</Chip> : null}
+                {r.acked ? <Chip tone="dim">{t("已确认", "Acked")}</Chip> : null}
+                <OpBtn
+                  label={r.acked ? t("取消确认", "Unack") : t("确认", "Ack")}
+                  ariaLabel={t(`${r.acked ? "取消确认" : "确认"}错误 ${r.key ?? i}`, `${r.acked ? "Unack" : "Ack"} error ${r.key ?? i}`)}
+                  onClick={() => runOp("errorAck", t("错误确认", "Error ack"), undefined, { value: r.acked ? "unack" : "ack", list: [String(r.key ?? r.id ?? "")] })}
+                />
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
+      {metrics ? (
+        <Card title={t("请求指标", "Request metrics")} right={<OpBtn label={t("刷新指标", "Refresh metrics")} onClick={() => void fetchExtra(["requestMetrics", "errorSummary"])} />}>
+          <KV
+            rows={Object.entries(metrics)
+              .filter(([, v]) => typeof v === "number" || typeof v === "string" || typeof v === "boolean")
+              .slice(0, 12)
+              .map(([k, v]) => [k, typeof v === "number" ? fmt1(v) : String(v)] as [string, ReactNode])}
+          />
+        </Card>
+      ) : null}
+    </>
   );
 }
 
-function ServiceSection({ S, runOp, opPending }: { S: Any; runOp: RunOp; opPending: boolean }) {
+function ServiceSection({ S, runOp, isPending, fetchExtra }: { S: Any; runOp: RunOp; isPending: IsPending; fetchExtra: (names: string[]) => Promise<void> }) {
   const ov = S.overview ?? {};
   const upd = S.update ?? ov.update ?? {};
   const clients: Any[] = Array.isArray(S.agents?.clients) ? S.agents.clients : [];
   const cfg: Any = S.config?.config ?? {};
   const schedule = cfg.schedule ?? {};
+  const [probe, setProbe] = useState<string>("");
   return (
     <>
       <Card
         title={t("服务状态", "Service")}
         sub={t("版本、运行与更新", "Version, uptime & updates")}
-        right={<OpBtn label={t("检查更新", "Check updates")} disabled={opPending} onClick={() => runOp("updateCheck", t("检查更新", "Check updates"))} />}
+        right={
+          <div className="flex shrink-0 flex-wrap justify-end gap-2">
+            <OpBtn label={t("检查更新", "Check updates")} busy={isPending("updateCheck")} onClick={() => runOp("updateCheck", t("检查更新", "Check updates"))} />
+            <OpBtn
+              label={t("通道探测", "Probe channel")}
+              busy={isPending("updateProbe")}
+              onClick={() =>
+                runOp("updateProbe", t("更新通道探测", "Update channel probe"), undefined, {
+                  onData: (data) => {
+                    const d = (data ?? {}) as Any;
+                    const fmtProbe = (x: Any) => (x ? `${x.ok ? "✓" : "✗"} ${x.detail ?? x.error ?? x.category ?? ""} ${x.elapsed_ms ? `${fmt(x.elapsed_ms)}ms` : ""}` : "—");
+                    setProbe(`${t("版本元数据", "Metadata")} ${fmtProbe(d.meta)} · ${t("资产下载", "Asset")} ${fmtProbe(d.asset)}`);
+                  },
+                })
+              }
+            />
+            {upd.update_available ? (
+              <OpBtn
+                label={t("安装更新", "Install update")}
+                primary
+                busy={isPending("updateInstall")}
+                onClick={() => runOp("updateInstall", t("安装更新", "Install update"), undefined, { confirm: t(`安装 ${String(upd.latest_version ?? "")} 并重启面板，确认？`, `Install ${String(upd.latest_version ?? "")} and restart the panel?`) })}
+              />
+            ) : null}
+          </div>
+        }
       >
         <KV
           rows={[
             [t("当前版本", "Current version"), String(upd.current_version ?? ov.version ?? "—")],
             [t("最新版本", "Latest version"), String(upd.latest_version ?? "—")],
-            [t("更新状态", "Update status"), upd.update_available ? t("有新版本可更新", "Update available") : t("已是最新", "Up to date")],
+            [t("更新状态", "Update status"), <span key="u" className="font-semibold" style={{ color: upd.update_available ? "var(--warn)" : "var(--ok)" }}>{upd.update_available ? t("有新版本可更新", "Update available") : t("已是最新", "Up to date")}</span>],
             [t("已运行", "Uptime"), fmtDur(ov.uptime_sec)],
-            [t("账号", "Accounts"), t(`${num(ov.healthy)} 健康 / ${num(ov.total)} 总 · 冷却 ${num(ov.cooling)} · 禁用 ${num(ov.disabled)}`, `${num(ov.healthy)} healthy / ${num(ov.total)} total · ${num(ov.cooling)} cooling · ${num(ov.disabled)} disabled`)],
+            [t("账号", "Accounts"), t(`${num(ov.healthy)} 健康 / ${num(ov.total)} 总 · 冷却 ${num(ov.cooling)} · 禁用 ${num(ov.disabled)} · 暂停 ${num(ov.paused)}`, `${num(ov.healthy)} healthy / ${num(ov.total)} total · ${num(ov.cooling)} cooling · ${num(ov.disabled)} disabled · ${num(ov.paused)} paused`)],
             [t("余额刷新间隔", "Balance refresh interval"), ov.balance_refresh_sec ? t(`${num(ov.balance_refresh_sec)} 秒`, `${num(ov.balance_refresh_sec)}s`) : "—"],
             ["Redis", String(ov.redis_mode ?? "—")],
             [t("粘性会话", "Sticky sessions"), fmt(ov.sticky_sessions)],
@@ -1762,13 +2467,14 @@ function ServiceSection({ S, runOp, opPending }: { S: Any; runOp: RunOp; opPendi
             [t("上次检查更新", "Last update check"), fmtDate(upd.checked_at)],
           ]}
         />
+        {probe ? <p className="mt-2 text-[13px] font-semibold">{probe}</p> : null}
         {upd.release_url ? (
-          <a href={String(upd.release_url)} target="_blank" rel="noreferrer" className="glass-btn mt-3 inline-flex rounded-full px-4 py-2 text-[13px] font-semibold">
+          <a href={String(upd.release_url)} target="_blank" rel="noreferrer" className="btn-gray mt-3 inline-flex rounded-full px-4 py-2 text-[13px] font-semibold">
             {t("查看 Release", "View release")}
           </a>
         ) : null}
       </Card>
-      <Card title={t("定时任务", "Scheduled Tasks")} sub={t("面板自动执行的计划", "What the panel runs automatically")}>
+      <Card title={t("定时任务", "Scheduled Tasks")} sub={t("面板自动执行的计划（改计划请回原面板配置页）", "What the panel runs automatically (edit in the original panel)")}>
         <KV
           rows={[
             [t("自动签到", "Auto check-in"), schedule.checkin_enabled === false ? t("关", "Off") : t(`开 · ${(schedule.checkin_hours ?? []).join("、") || "—"} 点`, `On · ${(schedule.checkin_hours ?? []).map((h: Any) => `${h}:00`).join(", ") || "—"}`)],
@@ -1783,18 +2489,23 @@ function ServiceSection({ S, runOp, opPending }: { S: Any; runOp: RunOp; opPendi
         <Card title={t("客户端接入", "Client Setup")} sub={t("把这些客户端指向本网关即可", "Point these clients at this gateway")}>
           <div className="flex flex-col gap-2">
             {clients.map((c, i) => (
-              <div key={c.id ?? i} className="glass-soft rounded-3xl p-3.5">
+              <div key={c.id ?? i} className="cell rounded-2xl p-3.5">
                 <div className="flex items-center gap-2">
-                  <span className="flex-1 font-bold">{c.label ?? c.id}</span>
+                  <span className="flex-1 font-semibold">{c.label ?? c.id}</span>
                   {c.protocol ? <Chip tone="blue">{String(c.protocol)}</Chip> : null}
                 </div>
                 {c.desc ? <p className="mt-0.5 text-[13px] text-[var(--dim)]">{c.desc}</p> : null}
+                {c.snippet ? <pre className="mt-1.5 overflow-x-auto text-xs whitespace-pre-wrap text-[var(--dim)]">{String(c.snippet).slice(0, 500)}</pre> : null}
               </div>
             ))}
           </div>
         </Card>
       ) : null}
-      <Card title={t("配置概览", "Config Overview")} sub={t("敏感项已打码，改配置请回原面板", "Secrets are masked — edit config in the original panel")}>
+      <Card
+        title={t("配置概览", "Config Overview")}
+        sub={t("敏感项已打码，改配置请回原面板（回传脱敏配置会覆盖密钥）", "Secrets are masked — edit config in the original panel")}
+        right={<OpBtn label={t("刷新配置", "Refresh config")} onClick={() => void fetchExtra(["config", "agents"])} />}
+      >
         <KV
           rows={Object.entries(cfg)
             .filter(([k]) => k !== "api_key")

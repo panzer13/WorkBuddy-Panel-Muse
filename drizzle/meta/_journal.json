@@ -15,6 +15,27 @@
       "when": 1798085017296,
       "tag": "0002_drop_scaffold_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798161791353,
+      "tag": "0003_add_settings_persistence",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798163348228,
+      "tag": "0004_restore_cyan_theme",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798184630896,
+      "tag": "0005_reset_theme_color_to_ios_blue",
+      "breakpoints": true
     }
   ]
 }
